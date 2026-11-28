@@ -74,8 +74,18 @@ function sideNamed(block, t) {
  * first position, a FEN), ucis (its moves from there) }; the others get none. The board's own tree stays as it is.
  */
 export function followMoves(blocks, board) {
-  for (const b of blocks) for (const t of b.moves) t.line = null;
-  if (!board?.tree || !board.node) return;
+  const follower = coachFollower(board);
+  if (follower) follower.follow(blocks);
+  else for (const b of blocks) for (const t of b.moves) t.line = null;
+}
+
+/**
+ * The moves of a reply the coach says in parts, followed from the board the student had when it said the first
+ * (`board`: { tree, node }; null without one): follow(blocks) does as followMoves for each part, the parts after the
+ * first going on from where the ones before left the line read — as one text.
+ */
+export function coachFollower(board) {
+  if (!board?.tree || !board.node) return null;
   // (the board's game, as the line read: its main line and the line to the position on the board, marked as the game's)
   const copy = new Tree(board.tree.root.fen);
   const lineOf = ucis => {
@@ -99,15 +109,21 @@ export function followMoves(blocks, board) {
   tracker.grow(cur);
   tracker.lastReal = true;
   if (!copy.isStandardStart && cur === copy.root && !cur.children.length) copy.guess = { number: true, side: false };
-  blocks.forEach((b, index) => moves.follow({ index, text: b.text, moves: b.moves, diagrams: [] }));
-  for (const b of blocks)
-    for (const t of b.moves) {
-      if (!t.node || t.restated) continue;
-      // (a move named on its own whose sentence names the other side: "White wants Nd5", Black to move)
-      const named = t.shown && !t.side ? sideNamed(b, t) : null;
-      if (named && named !== t.node.color) continue;
-      t.line = { start: t.tree.root.fen, ucis: t.tree.ucis(t.node) };
-    }
+  let index = 0;
+  return {
+    follow(blocks) {
+      for (const b of blocks) for (const t of b.moves) t.line = null;
+      for (const b of blocks) moves.follow({ index: index++, text: b.text, moves: b.moves, diagrams: [] });
+      for (const b of blocks)
+        for (const t of b.moves) {
+          if (!t.node || t.restated) continue;
+          // (a move named on its own whose sentence names the other side: "White wants Nd5", Black to move)
+          const named = t.shown && !t.side ? sideNamed(b, t) : null;
+          if (named && named !== t.node.color) continue;
+          t.line = { start: t.tree.root.fen, ucis: t.tree.ucis(t.node) };
+        }
+    },
+  };
 }
 
 /**

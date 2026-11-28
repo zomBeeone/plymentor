@@ -3,8 +3,61 @@
 // (books/text.js: move numbers, captures, checks, castling, promotions, long algebraic, figurines), and what the voice
 // says for each sentence: the moves in words ("14... knight to d7"), signs, results and evaluations in words, nothing
 // for what cannot be said (a link, a FEN, an emoji) — in parts, each ending with a move the board plays once it has
-// been said (coachMoves.js), as the Book reader's do.
+// been said (coachMoves.js), as the Book reader's do. And what the coach draws on the board as it talks: its marks —
+// [arrow c3d5], [piece g7], [square d5 red], [clear] —, taken out of the text (neither shown nor said), each kept with
+// the part of the sentence it stands in: the reading draws it there (coachReading.js marksAt).
 import { findMoves, findSentences, speakable } from './books/text.js';
+
+// ---------------------------------------------------------------------------------------------
+// Marks: what the coach draws on the board
+
+// ([arrow c3d5], [arrows c3-d5 f3e5], [piece g7], [pieces b5 c6], [square d5 red], [clear] — and the space before it)
+const MARK = /\s*\[\s*(arrows?|lines?|pieces?|squares?|clear)\b([^[\]\n]*)\]/gi;
+const COLORS = { green: 'green', g: 'green', red: 'red', r: 'red', blue: 'blue', b: 'blue', yellow: 'yellow', y: 'yellow' };
+
+/**
+ * A mark's drawings: { arrow: 'c3d5' } (several: a path "c3-d5-f6", or squares two by two), { piece: 'g7' } (a circle
+ * round it), { square: 'd5' } (the square coloured) — each with its `color` (the one named in the mark: arrows and
+ * pieces green, squares yellow unless it names one) —, or { clear: true }.
+ */
+function drawings(kind, rest) {
+  const k = kind.toLowerCase().replace(/s$/, '');
+  if (k === 'clear') return [{ clear: true }];
+  const words = rest.toLowerCase().split(/[\s,;]+/).filter(Boolean);
+  const color = words.map(w => COLORS[w]).find(Boolean) || (k === 'square' ? 'yellow' : 'green');
+  const out = [];
+  if (k === 'arrow' || k === 'line') {
+    let lone = null; // (a square on its own: an arrow's start, its end the next one)
+    for (const w of words) {
+      const squares = w.match(/[a-h][1-8]/g) || [];
+      if (squares.length > 1) {
+        lone = null;
+        for (let i = 1; i < squares.length; i++) if (squares[i] !== squares[i - 1]) out.push({ arrow: squares[i - 1] + squares[i], color });
+      } else if (squares.length && lone) {
+        if (squares[0] !== lone) out.push({ arrow: lone + squares[0], color });
+        lone = null;
+      } else if (squares.length) lone = squares[0];
+    }
+  } else for (const sq of rest.toLowerCase().match(/[a-h][1-8]/g) || []) out.push({ [k]: sq, color });
+  return out;
+}
+
+/** A block's text without its marks: { text, draws: [{ at (where the mark stood in the text), items (its drawings) }] }. */
+function takeMarks(text) {
+  const draws = [];
+  let out = '';
+  let last = 0;
+  for (const m of text.matchAll(MARK)) {
+    out += text.slice(last, m.index);
+    last = m.index + m[0].length;
+    draws.push({ at: out.length, items: drawings(m[1], m[2]) });
+  }
+  out += text.slice(last);
+  const lead = out.length - out.trimStart().length;
+  const trimmed = out.trim();
+  for (const d of draws) d.at = Math.max(0, Math.min(trimmed.length, d.at - lead));
+  return { text: trimmed, draws: draws.filter(d => d.items.length) };
+}
 
 // ---------------------------------------------------------------------------------------------
 // Blocks: the text without its Markdown
@@ -42,8 +95,10 @@ const cells = line =>
     .join(', ');
 
 /**
- * The text in blocks: [{ kind: 'p' | 'h' | 'li', text, mark (a list item's bullet or number) }] — the lines of a
- * paragraph joined, code blocks (and boards drawn in them) and rules left out, a table's rows as their cells.
+ * The text in blocks: [{ kind: 'p' | 'h' | 'li', text, mark (a list item's bullet or number), draws (what the coach
+ * draws there: see takeMarks) }] — the lines of a paragraph joined, code blocks (and boards drawn in them) and rules
+ * left out, a table's rows as their cells; a block of marks alone draws them as the next one begins (the last, at its
+ * end).
  */
 function blocksOf(raw) {
   const lines = String(raw ?? '')
@@ -76,7 +131,19 @@ function blocksOf(raw) {
     else if (cur) cur.text += ` ${line}`;
     else cur = push('p', line);
   }
-  return blocks.map(b => ({ ...b, text: inline(b.text) })).filter(b => /[\p{L}\p{N}]/u.test(b.text));
+  const out = [];
+  let carried = []; // (the drawings of blocks with nothing else in them)
+  for (const b of blocks) {
+    const { text, draws } = takeMarks(inline(b.text));
+    if (!/[\p{L}\p{N}]/u.test(text)) {
+      carried.push(...draws.flatMap(d => d.items));
+      continue;
+    }
+    out.push({ ...b, text, draws: carried.length ? [{ at: 0, items: carried }, ...draws] : draws });
+    carried = [];
+  }
+  if (carried.length && out.length) out.at(-1).draws.push({ at: out.at(-1).text.length, items: carried });
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -128,10 +195,13 @@ function sayable(out) {
 /**
  * What the voice says for the sentence of `text` from `start` to `end`: the moves in words (a comma between moves one
  * after the other and after such a line, a full stop after a move whose ! or ? ended the sentence), the rest in words
- * where a sign stands for them — { said ('' when there is nothing to say), spans: its parts, [{ text, move }], each
- * ending with a move the board plays (`move`: the move, with its `line`), the last with the rest }.
+ * where a sign stands for them — { said ('' when there is nothing to say), spans: its parts, [{ text, move, draw }],
+ * each ending with a move the board plays (`move`: the move, with its `line`), the last with the rest }. `draws`: the
+ * coach's marks in the sentence (takeMarks, in order): each span's `draw` has the drawings of the marks in it, drawn as
+ * it begins; the marks after the sentence's last move played, nothing said after them, are that span's `after`, drawn
+ * once the move has been played.
  */
-function spoken(text, start, end, moves, silent) {
+function spoken(text, start, end, moves, silent, draws = []) {
   const items = [
     ...moves.filter(t => t.start >= start && t.end <= end).map(t => ({ t, start: t.start, end: t.end, words: t.words, move: true })),
     ...silent.filter(r => r.start < end && r.end > start),
@@ -141,7 +211,14 @@ function spoken(text, start, end, moves, silent) {
   let at = start;
   let lastMove = -1;
   let run = 0; // (moves one after the other so far)
+  let d = 0;
+  let draw = []; // (the drawings of the span being made)
+  const marksUpTo = pos => {
+    while (d < draws.length && draws[d].at <= pos) draw.push(...draws[d++].items);
+  };
   for (const [k, it] of items.entries()) {
+    // (a mark written before a move goes with the span that ends with it; one right after it, with the next)
+    marksUpTo(it.start);
     if (it.start < at) continue;
     const gap = text.slice(at, it.start);
     if (it.move) {
@@ -160,15 +237,18 @@ function spoken(text, start, end, moves, silent) {
       lastMove = it.end;
       // (the board plays it once it has been said: a part ends with it)
       if (it.t.line) {
-        spans.push({ text: sayable(out), move: it.t });
+        spans.push({ text: sayable(out), move: it.t, draw });
         out = '';
+        draw = [];
       }
     } else out += `${gap} `;
     at = Math.min(end, it.end);
   }
+  marksUpTo(Infinity);
   out += text.slice(at, end);
   const last = sayable(out);
-  if (last || !spans.length) spans.push({ text: last, move: null });
+  if (last || !spans.length) spans.push({ text: last, move: null, draw });
+  else if (draw.length) spans.at(-1).after = draw;
   return { said: spans.map(s => s.text).filter(Boolean).join(' '), spans };
 }
 
@@ -182,8 +262,9 @@ function marked(text, moves) {
 /**
  * What the coach said, to read: { blocks: [{ kind ('p' | 'h' | 'li'), mark, text, marks (its moves: [{ start, end }]) }],
  * sentences: [{ block, start, end (in the block's text), said (what the voice says, '' for nothing), spans (said in
- * parts, each ending with a move the board plays: see spoken) }], chars }. `follow(blocks)`: gives the moves the board
- * plays their `line` (coachMoves.js followMoves), each block's { text, moves, sentences } in order.
+ * parts, each ending with a move the board plays, with what the coach draws there: see spoken) }], chars }.
+ * `follow(blocks)`: gives the moves the board plays their `line` (coachMoves.js followMoves), each block's { text,
+ * moves, sentences } in order.
  */
 export function speechDoc(raw, { follow = null } = {}) {
   const read = blocksOf(raw).map(b => {
@@ -196,13 +277,22 @@ export function speechDoc(raw, { follow = null } = {}) {
   for (const b of read) {
     const silent = [...b.text.matchAll(LINK), ...b.text.matchAll(FEN)].map(m => ({ start: m.index, end: m.index + m[0].length }));
     const block = blocks.push({ kind: b.kind, mark: b.mark, text: b.text, marks: marked(b.text, b.moves) }) - 1;
+    const said = [];
     for (const s of b.sentences) {
       let start = s.start;
       let end = s.end;
       while (start < end && /\s/.test(b.text[start])) start++;
       while (end > start && /\s/.test(b.text[end - 1])) end--;
-      if (start < end) sentences.push({ block, start, end, ...spoken(b.text, start, end, b.moves, silent) });
+      if (start < end) said.push({ start, end, draws: [] });
     }
+    // (a mark goes with its sentence — one between two, with the sentence it follows; a [clear], with the one it comes
+    // before —, at most at its end)
+    for (const d of b.draws || []) {
+      const k = said.findLastIndex(x => x.start <= d.at);
+      const s = k < 0 ? said[0] : d.at >= said[k].end && said[k + 1] && d.items.every(it => it.clear) ? said[k + 1] : said[k];
+      if (s) s.draws.push({ ...d, at: Math.min(Math.max(d.at, s.start), s.end) });
+    }
+    for (const { start, end, draws } of said) sentences.push({ block, start, end, ...spoken(b.text, start, end, b.moves, silent, draws) });
   }
   return { blocks, sentences, chars: blocks.reduce((n, b) => n + b.text.length, 0) };
 }

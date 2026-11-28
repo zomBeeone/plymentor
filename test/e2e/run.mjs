@@ -354,7 +354,7 @@ async function main() {
     await page.waitFor(`document.querySelector('.engine .switch.on') && /depth [1-9]/.test(document.querySelector('.engine')?.innerText || '')`, { timeout: 30000, what: 'Stockfish on again' });
   });
 
-  await step('the coach’s voice: a long lesson said whole and read like a book — its moves in words, each played on the board once it has been said, the sentence being read marked; paused, read from a sentence clicked, to its end, a sentence back', async () => {
+  await step('the coach’s voice: a long lesson said whole and read like a book — its moves in words, each played on the board once it has been said, the sentence being read marked; paused, read from a sentence clicked, to its end, a sentence back; a reply said in parts read part after part, each on from where the one before left the board, its marks on the board while their part is read', async () => {
     // a stand-in for the system voice: nothing is said out loud, every part "takes" 150 ms; what is said and the moves the
     // board shows (the move list's move on the board) in one log
     await page.eval(`(() => { window.ccSaid = []; window.ccLog = []; speechSynthesis.speak = u => { window.ccSaid.push(u.text); window.ccLog.push('say ' + u.text); window.ccNow = u; setTimeout(() => window.ccNow === u && u.onend?.(), 150); }; speechSynthesis.cancel = () => { const u = window.ccNow; window.ccNow = null; if (u) setTimeout(() => u.onerror?.(), 0); }; return true; })()`);
@@ -387,7 +387,8 @@ async function main() {
     }
     // (move k is part k + 1's: on the board once k + 2 parts have begun, before the (k + 4)th)
     assert(JSON.stringify(played.map(([san]) => san)) === JSON.stringify(najdorf.map(([, san]) => san)) && played.every(([, n], k) => n === k + 2 || n === k + 3), JSON.stringify(log));
-    assert(await page.eval(`[...document.querySelectorAll('.board-area cg-board piece.black.pawn')].some(p => p.cgKey === 'a6') && [...document.querySelectorAll('.board-area cg-board piece.white.knight')].some(p => p.cgKey === 'd4')`), 'the board at the Najdorf');
+    // (chessground draws the position on its next frame)
+    await page.waitFor(`[...document.querySelectorAll('.board-area cg-board piece.black.pawn')].some(p => p.cgKey === 'a6') && [...document.querySelectorAll('.board-area cg-board piece.white.knight')].some(p => p.cgKey === 'd4')`, { timeout: 3000, what: 'the board at the Najdorf' });
     const marked = await page.eval('window.ccMarked.slice(0, 10)');
     assert(JSON.stringify(marked) === JSON.stringify(['1. e4', 'c5', '2. Nf3', 'd6', '3. d4', 'cxd4', '4. Nxd4', 'Nf6', '5. Nc3', 'a6']), `the move being said marked: ${JSON.stringify(marked)}`);
     await page.waitFor(`Number(document.querySelector('.coach-voice .cv-cur')?.dataset.s) >= 3`, { what: 'the sentence being read marked, and moving on' });
@@ -415,6 +416,68 @@ async function main() {
       await page.eval(`[...document.querySelectorAll('.board-area cg-board piece.white.king')].some(p => p.cgKey === 'e3') && /Your turn/.test(document.querySelector('.board-area .board-banner')?.innerText || '')`),
       'the board still at the question',
     );
+    // a reply said in three parts, the coach going on while the first is read: the parts one after the other, none
+    // skipped; each part's moves from where the part before left the board (never back to its start); the coach's
+    // marks on the board as their part is read, off when the board plays the next move (the log: what the board's
+    // arrows, circles and coloured squares are — chessground's shape hashes have their squares and brush)
+    await page.eval(`(() => {
+      window.ccLog = [];
+      const marks = () => {
+        const out = [];
+        for (const g of document.querySelectorAll('.board-area svg.cg-shapes g[cgHash]')) {
+          const t = g.getAttribute('cgHash').split(',');
+          const i = t.findIndex(x => /^[a-h][1-8]$/.test(x));
+          const arrow = i >= 0 && /^[a-h][1-8]$/.test(t[i + 1] || '');
+          const brush = t[i + (arrow ? 2 : 1)];
+          if (i >= 0 && /^(green|red|blue|yellow)$/.test(brush)) out.push(arrow ? 'arrow ' + t[i] + t[i + 1] + ' ' + brush : 'circle ' + t[i] + ' ' + brush);
+        }
+        // (a square no longer coloured stays in chessground's board, hidden, to be used again)
+        for (const s of document.querySelectorAll('.board-area cg-board square')) {
+          const c = /(?:^| )hl-(\\w+)/.exec(s.className);
+          if (c && s.style.display !== 'none') out.push('square ' + s.cgKey + ' ' + c[1]);
+        }
+        return out.sort().join(', ') || '—';
+      };
+      let was = marks();
+      new MutationObserver(() => { const m = marks(); if (m !== was) window.ccLog.push('marks ' + (was = m)); }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'cgHash'] });
+      return true;
+    })()`);
+    await ask(page, 'Please teach me in parts');
+    await page.waitFor(`/parts said: 3/.test(document.querySelector('.xterm-rows')?.innerText || '')`, { timeout: 20000, what: 'the reply said in three parts' });
+    await page.waitFor(`window.ccLog.includes('board Ba4') && window.ccLog.includes('say and White keeps the bishop with 4. bishop to a4')`, { timeout: 15000, what: 'the three parts read and their moves played' });
+    await sleep(400);
+    const partsLog = await page.eval('window.ccLog');
+    const partsSaid = partsLog.filter(e => e.startsWith('say '));
+    assert(
+      JSON.stringify(partsSaid) ===
+        JSON.stringify(['say Part one: after 1. e4', 'say e5', 'say 2. knight to f3', 'say Black must defend e5.', 'say 2... knight to c6', 'say does it.', 'say Part two: 3. bishop to b5', 'say attacks the defender of e5.', 'say Part three: Black answers 3... a6', 'say and White keeps the bishop with 4. bishop to a4']),
+      `the parts one after the other: ${JSON.stringify(partsSaid)}`,
+    );
+    // (the board at 1. e4 first — the coach's set_board —, then on, never back)
+    const partsBoard = partsLog.filter((e, i) => e.startsWith('board ') && !(e === 'board e4' && i === partsLog.findIndex(x => x.startsWith('board '))));
+    assert(JSON.stringify(partsBoard) === JSON.stringify(['board e5', 'board Nf3', 'board Nc6', 'board Bb5', 'board a6', 'board Ba4']), `each part on from the one before: ${JSON.stringify(partsLog)}`);
+    // (a move played takes the marks off and the next marks come in the same moment — chessground colours the squares as
+    // the move's animation goes, and draws the arrows and circles at its end: a moment with some of each in between)
+    const partsMarks = partsLog.filter(e => e.startsWith('marks '));
+    const marksDrawn = ['marks arrow f3e5 green', 'marks circle c6 green', 'marks arrow b5c6 red, square e5 yellow'];
+    const allowed = new Set(['arrow f3e5 green', 'circle c6 green', 'arrow b5c6 red', 'square e5 yellow']);
+    assert(
+      marksDrawn.every((m, i) => partsMarks.indexOf(m) >= 0 && (!i || partsMarks.indexOf(m) > partsMarks.indexOf(marksDrawn[i - 1]))) &&
+        partsMarks.at(-1) === 'marks —' &&
+        partsMarks.every(e => e === 'marks —' || e.slice(6).split(', ').every(x => allowed.has(x))),
+      `the marks: ${JSON.stringify(partsLog)}`,
+    );
+    // (each after its part was said — the board drawn a moment later —, before the part after the next; off with the move)
+    const at = e => partsLog.indexOf(e);
+    for (const [mark, part, before, off] of [
+      ['marks arrow f3e5 green', 'say Black must defend e5.', 'say does it.', 'board Nc6'],
+      ['marks circle c6 green', 'say does it.', 'say attacks the defender of e5.', 'board Bb5'],
+      ['marks arrow b5c6 red, square e5 yellow', 'say attacks the defender of e5.', 'say and White keeps the bishop with 4. bishop to a4', 'board a6'],
+    ]) {
+      const k = at(mark);
+      const gone = partsLog.findIndex((e, i) => i > k && e.startsWith('marks '));
+      assert(k > at(part) && k < at(before) && Math.abs(gone - at(off)) <= 2, `${mark} after “${part.slice(4)}”, off with ${off.slice(6)}: ${JSON.stringify(partsLog)}`);
+    }
     // the voice off: the text goes from the panel (and the coach is told, before anything else is typed to it)
     await page.click('.term-coach .voice-toggle');
     await page.waitFor(`!document.querySelector('.coach-voice')`, { what: 'no text with the voice off' });

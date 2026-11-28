@@ -11,6 +11,7 @@ import { MoveList } from '../components/MoveList.js';
 import { useCoachHandle } from '../components/coachHandle.js';
 import { CoachPanel } from '../components/CoachPanel.js';
 import { useCoachScreen } from '../coachTerm.js';
+import { marksHere } from '../coachReading.js';
 import { posFromFen, playUci, repKey, tryPos, fenOf } from '../chess.js';
 import { cls, stored, store, formatTime } from '../util.js';
 import { moveSound, sound } from '../sound.js';
@@ -20,13 +21,20 @@ const ex = { list: null, current: null, fen: null, lastMove: null, feedback: nul
 const lctrl = new BoardCtrl();
 /** An exercise done (solved, or its solution shown) and not due again yet. */
 const isDone = e => (e.reps > 0 || e.lapses > 0) && !!e.due && e.due > Date.now();
-const lesson = { question: null, caption: null, shapes: null, started: false, topic: null };
+// (voiceMarks: what the coach draws as its voice talks, coachReading.js, with the tree it is for)
+const lesson = { question: null, caption: null, shapes: null, started: false, topic: null, voiceMarks: null };
 
 /** A move the coach's voice has said in a lesson (sound: with the move's sound), or where its text is: the board goes there. */
 function showLessonMove(node, withSound) {
   if (node === lctrl.node) return;
   lctrl.goto(node);
   if (withSound && node.uci) moveSound(node);
+}
+
+/** What the coach draws on the lesson's board as its voice talks (arrows, pieces, squares), or null: none. */
+function drawLesson(marks) {
+  lesson.voiceMarks = marks && { ...marks, tree: lctrl.tree };
+  lctrl.emit();
 }
 
 const TOPICS = [
@@ -333,8 +341,9 @@ function Lessons({ route }) {
       onUi(ev);
       return true;
     },
-    // the board the coach's voice plays the moves it says on (not while the student is asked to find a move there)
-    () => (lesson.question && repKey(lesson.question.fen) === repKey(lctrl.node.fen) ? null : { tree: lctrl.tree, node: lctrl.node, show: showLessonMove }),
+    // the board the coach's voice plays the moves it says on (not while the student is asked to find a move there — its
+    // marks there too)
+    () => ({ tree: lctrl.tree, node: lctrl.node, show: showLessonMove, draw: drawLesson, moves: !(lesson.question && repKey(lesson.question.fen) === repKey(lctrl.node.fen)) }),
   );
 
   function startLesson(t) {
@@ -378,7 +387,8 @@ function Lessons({ route }) {
   }
 
   const node = lctrl.node;
-  const shapes = lesson.shapes && repKey(lesson.shapes.fen) === repKey(node.fen) ? lesson.shapes.shapes : [];
+  const said = marksHere(lesson.voiceMarks, lctrl.tree, node.fen);
+  const shapes = [...(lesson.shapes && repKey(lesson.shapes.fen) === repKey(node.fen) ? lesson.shapes.shapes : []), ...(said?.shapes || [])];
   const caption = lesson.caption && repKey(lesson.caption.fen) === repKey(node.fen) ? lesson.caption.text : null;
   const asking = lesson.question && repKey(lesson.question.fen) === repKey(node.fen);
 
@@ -386,7 +396,7 @@ function Lessons({ route }) {
     <div class="board-col">
       ${split.board}
       <div class="board-area">
-        <${Board} fen=${node.fen} orientation=${lctrl.orientation} lastMove=${lctrl.lastMove} movable="both" onMove=${onMove} shapes=${shapes} banner=${asking ? 'Your move — what would you play?' : null} />
+        <${Board} fen=${node.fen} orientation=${lctrl.orientation} lastMove=${lctrl.lastMove} movable="both" onMove=${onMove} shapes=${shapes} highlights=${said?.squares} banner=${asking ? 'Your move — what would you play?' : null} />
       </div>
       ${caption && html`<div class="board-caption">${caption}</div>`}
       <div class="board-controls">

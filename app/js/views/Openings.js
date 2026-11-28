@@ -16,6 +16,7 @@ import { Explorer } from '../components/Explorer.js';
 import { useCoachHandle } from '../components/coachHandle.js';
 import { CoachPanel } from '../components/CoachPanel.js';
 import { useCoachScreen, coachRequest } from '../coachTerm.js';
+import { marksHere } from '../coachReading.js';
 import { useBoardSplits, Splitter, clamp, px } from '../components/Split.js';
 import { pingSound, moveSound } from '../sound.js';
 import { learningLines, nextStep, movesOfLines, notesOf, DRILLS_TO_LEARN } from '../learn.js';
@@ -46,6 +47,7 @@ const os = {
   coachShapes: null,
   caption: null,
   question: null,
+  voiceMarks: null, // what the coach draws as its voice talks (coachReading.js), with the tree it is for
 };
 
 // The coach's line being played out on the board, one move at a time: { timer, at (the node on the board), target }.
@@ -256,10 +258,10 @@ export function Openings({ route }) {
       return true;
     },
     // the board the coach's voice plays the moves it says on (not in a drill, nor while the student is asked to find a
-    // move there: tests) — from where a line being played out stops
+    // move there: tests — its marks there too) — from where a line being played out stops
     () => {
       const at = anim ? anim.target : ctrl.node;
-      return os.drill || (os.question && repKey(os.question.fen) === repKey(at.fen)) ? null : { tree: ctrl.tree, node: at, show: showSaid };
+      return os.drill ? null : { tree: ctrl.tree, node: at, show: showSaid, draw: drawSaid, moves: !(os.question && repKey(os.question.fen) === repKey(at.fen)) };
     },
   );
   useEffect(() => {
@@ -695,6 +697,8 @@ export function Openings({ route }) {
   const shapes = d ? d.arrows : repHere.map(e => ({ orig: e.uci.slice(0, 2), dest: e.uci.slice(2, 4), brush: studentMove(node) ? 'paleGreen' : 'paleGrey' }));
   if (!d && engineOn && best && s.settings?.board?.bestArrow !== false) shapes.push({ orig: best.slice(0, 2), dest: best.slice(2, 4), brush: 'paleBlue' });
   if (!d && os.coachShapes && repKey(os.coachShapes.fen) === hereKey) shapes.push(...os.coachShapes.shapes);
+  const said = d ? null : marksHere(os.voiceMarks, ctrl.tree, node.fen);
+  if (said) shapes.push(...said.shapes);
   const caption = !d && os.caption && repKey(os.caption.fen) === hereKey ? os.caption.text : null;
   const asking = !d && os.question && repKey(os.question.fen) === hereKey;
 
@@ -840,7 +844,7 @@ export function Openings({ route }) {
       ${split.board}
       <div class="board-area">
         ${!d && s.settings?.board?.evalBar !== false && html`<${EvalBar} score=${engineOn ? live?.lines?.[0]?.score || null : null} fen=${node.fen} off=${!engineOn} orientation=${ctrl.orientation} />`}
-        <${Board} fen=${node.fen} orientation=${ctrl.orientation} lastMove=${ctrl.lastMove} movable=${movable} onMove=${onMove} shapes=${shapes} banner=${asking ? 'Your turn — play your answer on the board' : null} />
+        <${Board} fen=${node.fen} orientation=${ctrl.orientation} lastMove=${ctrl.lastMove} movable=${movable} onMove=${onMove} shapes=${shapes} highlights=${said?.squares} banner=${asking ? 'Your turn — play your answer on the board' : null} />
       </div>
       ${caption && html`<div class="board-caption">${caption}</div>`}
       ${d && d.feedback && html`<div class=${cls('feedback', d.feedback.kind)}>${d.feedback.text}</div>`}
@@ -903,8 +907,10 @@ export function Openings({ route }) {
 /**
  * The coach shows a position (set_board). Its moves from the initial position (the coach's own, after the line on the
  * board, or from the opening book) join the board's tree, and the board plays them out one move at a time — from the
- * position on the board when that is on the way, otherwise from the initial position — so the student sees the
- * opening unfold and can go back through it and into other lines.
+ * position on the board when that is on the way (straight back to it when it is past it), otherwise from where the
+ * board's line leaves the way (the initial position for another opening: the moves both lines share are not played
+ * again — the coach's voice may have taken the board into a line of its own) — so the student sees the opening unfold
+ * and can go back through it and into other lines.
  */
 function setBoardFromCoach(ev) {
   if (!tryPos(ev.fen)) return;
@@ -920,9 +926,13 @@ function setBoardFromCoach(ev) {
   if (tree !== before) ctrl.setTree(tree);
   const way = tree.path(target);
   for (const n of way.slice(1)) if (n.parent.children[0] !== n) tree.promote(n); // the line shown becomes the main line
-  let at = tree === before ? way.indexOf(from) : -1;
-  if (at < 0 && tree === before && tree.path(from).includes(target)) at = way.length - 1; // already past it: back
-  playOut(way, Math.max(at, 0));
+  // (the last position the board's line and the way share: the board's, on the way; the target, past it)
+  let at = 0;
+  if (tree === before) {
+    const here = tree.path(from);
+    while (at + 1 < way.length && here[at + 1] === way[at + 1]) at++;
+  }
+  playOut(way, at);
 }
 
 /** A move the coach's voice has said (sound: with the move's sound), or where its text is: a line being played out stops there. */
@@ -931,6 +941,12 @@ function showSaid(node, withSound) {
   if (node === ctrl.node) return ctrl.emit();
   ctrl.goto(node);
   if (withSound && node.uci) moveSound(node);
+}
+
+/** What the coach draws on the board as its voice talks (arrows, pieces, squares: coachReading.js), or null: none. */
+function drawSaid(marks) {
+  os.voiceMarks = marks && { ...marks, tree: ctrl.tree };
+  ctrl.emit();
 }
 
 /** Shows way[i], then plays the rest of `way` one move at a time. Any move or step of the student's stops it. */

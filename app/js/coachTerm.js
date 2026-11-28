@@ -12,7 +12,7 @@ import { post } from './api.js';
 import { setState, state, toast } from './store.js';
 import { navigate, parseHash } from './router.js';
 import { stopSpeaking } from './voice.js';
-import { coachSays, coachTurn } from './coachReading.js';
+import { coachSays, coachTurn, coachShowed } from './coachReading.js';
 import { engineSwitches, setEngineSwitch } from './engine.js';
 import { COACH_PROTOCOL, APP_VERSION } from '../../shared/protocol.js';
 import { CLI_TASKS } from '../../shared/prompts.js';
@@ -321,6 +321,8 @@ async function execTool({ id, name, arguments: args }) {
     result = BOOK_TOOLS.has(name) ? await bookTool(name, body.arguments) : await post(`/api/agent/tools/${encodeURIComponent(String(name))}`, body);
     if (name === 'switch_screen' && !result?.isError) await screenShown(SCREENS[body.arguments.screen]?.view, body.arguments.tab);
     if (name === 'start_training_game' && !result?.isError) await screenShown('analysis', null, 'play'); // (the coach looks at the game next)
+    // (what the coach says after it goes on from the board as it is now, not from the part of its reply said before)
+    if (BOARD_CHANGING.has(name) && !result?.isError) coachShowed();
     try {
       result = withBoardChanges(name, body, result);
     } catch (e) {
@@ -545,9 +547,10 @@ export function compactMoveEval(m) {
 
 /**
  * Registers the current screen: what the coach gets from get_board_state (getContext), how the screen handles the
- * coach's UI actions (onUi returns true when it handled one), and the board its voice plays the moves it says on
- * (board: () => { tree, node, show(node, sound) } — null while it may not: a training game being played, a drill, a
- * move the student is asked to find there).
+ * coach's UI actions (onUi returns true when it handled one), and the board its voice plays the moves it says on and
+ * draws its marks on (board: () => { tree, node, show(node, sound), draw(marks: { fen, shapes, squares } or null),
+ * moves (false while the moves may not be played: a training game being played, a move the student is asked to find
+ * there) } — null for none: a drill).
  */
 export function useCoachScreen(view, getContext, onUi, board) {
   const ref = useRef(null);
@@ -610,7 +613,7 @@ export function coachBoard() {
   } catch (e) {
     console.error('coach board failed', e);
   }
-  return b && { tree: b.tree, node: b.node, show: (node, sound) => (forgetLooks(), b.show(node, sound)) };
+  return b && { tree: b.tree, node: b.node, moves: b.moves !== false, draw: b.draw || null, show: (node, sound) => (forgetLooks(), b.show(node, sound)) };
 }
 
 /** UI actions of the coach's tools (pushed by the backend worker on the 'coach-ui' topic). */

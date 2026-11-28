@@ -39,6 +39,7 @@ cg-board square.current-premove { background-color: rgb(20 30 85 / 0.5) !importa
 cg-board square.hl-yellow { background-color: rgb(255 200 0 / 0.45); }
 cg-board square.hl-red { background-color: rgb(230 40 40 / 0.4); }
 cg-board square.hl-green { background-color: rgb(40 180 60 / 0.4); }
+cg-board square.hl-blue { background-color: rgb(40 110 230 / 0.4); }
 @media (hover: hover) {
   cg-board square.move-dest:hover { background: rgb(20 85 30 / 0.3); }
 }

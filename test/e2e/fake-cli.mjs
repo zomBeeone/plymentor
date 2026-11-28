@@ -223,6 +223,19 @@ async function handle(text) {
     say(`lesson said: ${r.isError ? `ERROR ${r.text.slice(0, 60)}` : r.text}`);
     return;
   }
+  if (/teach me in parts/i.test(text)) {
+    // a reply said in three parts, one speak call after the other (while the first is read), with moves and marks
+    const set = await call('set_board', { moves_from_start: ['e4'] });
+    const parts = [
+      'Part one: after 1. e4 e5 2. Nf3 [arrow f3e5] Black must defend e5. 2...Nc6 [piece c6] does it.',
+      'Part two: 3. Bb5 [arrow b5c6 red] attacks the defender of e5 [square e5].',
+      'Part three: Black answers 3...a6 and White keeps the bishop with 4. Ba4.',
+    ];
+    const said = [];
+    for (const p of parts) said.push(await call('speak', { text: p }));
+    say(`parts said: ${set.isError || said.some(r => r.isError) ? `ERROR ${(set.isError ? set : said.find(r => r.isError)).text.slice(0, 60)}` : said.length}`);
+    return;
+  }
   if (/quiz me aloud/i.test(text)) {
     // a question on the board, said aloud with the moves to choose from: they are not played (the answer given away)
     const set = await call('set_board', { fen: '8/8/4k3/8/8/4K3/4P3/8 w - - 0 1', caption: 'The opposition', ask_move: true });

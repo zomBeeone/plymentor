@@ -33,7 +33,7 @@ globalThis.SpeechSynthesisUtterance = class {
 globalThis.location = { hash: '#/books/1a2b3c' };
 
 const { setState } = await import('../../app/js/store.js');
-const { coachSays, coachTurn, coachReading } = await import('../../app/js/coachReading.js');
+const { coachSays, coachTurn, coachShowed, coachReading, marksHere } = await import('../../app/js/coachReading.js');
 const { speechDoc } = await import('../../app/js/coachSpeech.js');
 const { Tree } = await import('../../app/js/tree.js');
 const { sanToUci } = await import('../../app/js/chess.js');
@@ -122,6 +122,29 @@ test('what the voice says: the moves in words, as a coach says them; Markdown, l
     marked.marks.map(m => marked.text.slice(m.start, m.end)),
     ['12. Nd5', 'Bxd5', '13. exd5'],
   );
+});
+
+test('what the coach draws: its marks neither shown nor said, each with the sentence it stands in', () => {
+  const doc = speechDoc('The knight on f3 [piece f3] is strong [square d4 red]. [arrows c3-d5-f6 b, e2e4] Then d5.\n\n[square h7]\n\nThe last [clear] one [lines g1 f3 yellow] [square].');
+  assert.deepEqual(
+    doc.blocks.map(b => b.text),
+    ['The knight on f3 is strong. Then d5.', 'The last one.'],
+    'the marks out of the text (a paragraph of marks alone, out too)',
+  );
+  assert.deepEqual(doc.sentences.map(s => s.said), ['The knight on f3 is strong.', 'Then d5.', 'The last one.']);
+  const draws = doc.sentences.map(s => s.spans.flatMap(sp => sp.draw));
+  assert.deepEqual(draws, [
+    // (a mark between two sentences goes with the one it follows)
+    [{ piece: 'f3', color: 'green' }, { square: 'd4', color: 'red' }, { arrow: 'c3d5', color: 'blue' }, { arrow: 'd5f6', color: 'blue' }, { arrow: 'e2e4', color: 'blue' }],
+    [],
+    // (the paragraph of marks alone: drawn as the next begins; squares yellow unless named; [clear] where it stands)
+    [{ square: 'h7', color: 'yellow' }, { clear: true }, { arrow: 'g1f3', color: 'yellow' }],
+  ]);
+  // brackets that are no mark stay as they are; a [clear] between two sentences goes with the next
+  assert.deepEqual(speechDoc('Look [here]. [clear] Then.').sentences.map(s => [s.said, s.spans.flatMap(sp => sp.draw)]), [
+    ['Look, here.', []],
+    ['Then.', [{ clear: true }]],
+  ]);
 });
 
 test('a long text is read whole, sentence by sentence: paused, gone on, a sentence back and on, from any sentence, faster', async () => {
@@ -258,4 +281,177 @@ test('the board plays each move once it has been said; a sentence gone to puts i
   reset();
   coachSays({ text: 'After 1. e4 c5 2. Nf3 Black is fine.' });
   assert.deepEqual(texts(), ['After 1. e4, c5, 2. knight to f3, Black is fine.']);
+});
+
+test('a reply said in parts while its first part is read: the voice stays on it, then each part after the one before, none skipped; the end of one goes on into the next, heard before or not', async () => {
+  reset();
+  location.hash = '#/analysis';
+  coachSays({ text: 'Part one. It has two sentences.' });
+  // (the coach goes on with its reply while the first part is read)
+  coachSays({ text: 'Part two.' });
+  coachSays({ text: 'Part three.' });
+  coachSays({ text: 'Part four.' });
+  await flush();
+  assert.deepEqual(texts(), ['Part one.'], 'the voice stays on the part being read');
+  assert.equal(coachReading.cur, 0);
+  await next();
+  await next();
+  await next();
+  await next();
+  assert.deepEqual(texts(), ['Part one.', 'It has two sentences.', 'Part two.', 'Part three.', 'Part four.']);
+  await next();
+  assert.equal(coachReading.playing, false, 'the end of the reply');
+  // a part listened to again goes on into the next ones of its reply, heard before
+  coachReading.show(1, true);
+  assert.equal(texts().at(-1), 'Part two.');
+  await next();
+  await next();
+  assert.deepEqual(texts().slice(-3), ['Part two.', 'Part three.', 'Part four.']);
+  await next();
+  assert.equal(coachReading.playing, false);
+  // the next part said after the one before was read to its end: at once
+  coachSays({ text: 'Part five.' });
+  assert.equal(texts().at(-1), 'Part five.');
+  await next();
+  // another reply heard (a new turn): the reply listened to again ends where it ends
+  coachTurn();
+  coachSays({ text: 'Your answer.' });
+  await next();
+  coachReading.show(4, true);
+  assert.equal(texts().at(-1), 'Part five.');
+  await next();
+  assert.deepEqual([coachReading.playing, texts().at(-1)], [false, 'Part five.'], 'not on into the answer heard before');
+  // paused in a part: the reply's next parts wait for ▶, then come one after the other
+  reset();
+  coachSays({ text: 'A lesson.' });
+  coachReading.pause();
+  coachSays({ text: 'Its second part.' });
+  coachSays({ text: 'Its third part.' });
+  await flush();
+  assert.deepEqual(texts(), ['A lesson.']);
+  coachReading.play();
+  await next();
+  await next();
+  assert.deepEqual(texts(), ['A lesson.', 'A lesson.', 'Its second part.', 'Its third part.']);
+});
+
+test('a reply’s next part goes on from where the part before left the board — not back where the board was when the coach said it', async () => {
+  reset();
+  location.hash = '#/analysis';
+  const b = boardWith([]);
+  // (the coach says its next parts while the first is read: the board is still at the start then)
+  coachSays({ text: 'After 1. e4 e5 2. Nf3 Black defends with 2...Nc6.' }, () => b);
+  coachSays({ text: 'Now 3. Bb5 is the Ruy Lopez, and Black answers 3...a6.' }, () => b);
+  coachSays({ text: 'The bishop goes back with 4. Ba4.' }, () => b);
+  for (let i = 0; i < 12 && coachReading.playing; i++) await next();
+  assert.deepEqual(b.shown, ['♪e4', '♪e5', '♪Nf3', '♪Nc6', '♪Bb5', '♪a6', '♪Ba4']);
+  assert.deepEqual(b.tree.path(b.node).map(n => n.san).slice(1), ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4']);
+  // a part gone to (‹ ›, ⏮ ⏭, a sentence clicked): the board where the part before it left it
+  coachReading.show(1);
+  assert.equal(b.shown.at(-1), 'Nc6');
+  coachReading.show(2);
+  assert.equal(b.shown.at(-1), 'a6');
+  coachReading.show(0);
+  assert.equal(b.shown.at(-1), 'start', 'the reply’s first part: where the board was when the coach said it');
+  // the coach shows something on the board itself between two parts (set_board): the next part from the board then
+  reset();
+  const c = boardWith(['e4', 'e5', 'Nf3']);
+  coachSays({ text: 'After 2...Nc6 3. Bb5 we have the Ruy Lopez.' }, () => c);
+  coachShowed();
+  c.node = c.tree.mainline()[1]; // (the coach's set_board: 1. e4 on the same game)
+  // (no knight can go to c6 where the first part left the board)
+  coachSays({ text: 'Here Black can play Nc6 too.' }, () => c);
+  for (let i = 0; i < 8 && coachReading.playing; i++) await next();
+  assert.deepEqual(c.shown.slice(-1), ['♪Nc6'], 'from 1. e4: the position the coach showed');
+  assert.deepEqual(c.tree.path(c.node).map(n => n.san).slice(1), ['e4', 'Nc6']);
+});
+
+/** A board (boardWith) that also keeps what is drawn on it: `drawn`, [k (the parts said before), "arrow f3e5 green, …" or "—"]. */
+function drawingBoard(sans) {
+  const b = boardWith(sans);
+  b.drawn = [];
+  b.draw = m => {
+    const what = m ? [...m.shapes.map(s => (s.dest ? `arrow ${s.orig}${s.dest}` : `piece ${s.orig}`) + ` ${s.brush}`), ...Object.entries(m.squares).map(([sq, c]) => `square ${sq} ${c.slice(3)}`)].join(', ') : '—';
+    b.drawn.push([said.length, what]);
+    b.marks = m;
+  };
+  return b;
+}
+
+/** What was said and drawn on board `b`, in order: "say …", "draw …" ("draw —": the marks off). */
+function timeline(b) {
+  const out = [];
+  for (let i = 0; i <= said.length; i++) {
+    for (const [k, what] of b.drawn) if (k === i) out.push(`draw ${what}`);
+    if (i < said.length) out.push(`say ${said[i].text}`);
+  }
+  return out;
+}
+
+test('what the coach draws comes on the board as its part of the sentence is read, and goes at the right time: other marks, a move played, the paragraph’s end, a moment after the reading', async () => {
+  reset();
+  location.hash = '#/analysis';
+  coachReading.markMin = 0;
+  const b = drawingBoard([]);
+  coachSays({ text: 'After 1. e4 e5 2. Nf3 [arrow f3e5] Black must defend e5. 2...Nc6 [piece c6] does it. The pin comes next [square e5 red].\n\nA new paragraph without marks.' }, () => b);
+  for (let i = 0; i < 12 && coachReading.playing; i++) await next();
+  assert.deepEqual(timeline(b), [
+    'say After 1. e4',
+    'say e5',
+    'say 2. knight to f3',
+    // (after the move it follows: on the position after 2. Nf3, as its sentence's part is read)
+    'draw arrow f3e5 green',
+    'say Black must defend e5.',
+    // (a sentence that draws nothing: the marks stay — until the board plays a move)
+    'say 2... knight to c6',
+    'draw —',
+    'draw piece c6 green',
+    'say does it.',
+    // (a sentence that draws marks of its own: they replace the others)
+    'draw square e5 red',
+    'say The pin comes next.',
+    // (another paragraph: off)
+    'draw —',
+    'say A new paragraph without marks.',
+  ]);
+  assert.equal(b.marks, null);
+  assert.equal(b.shown.length, 4, 'the moves played as before');
+  // a sentence gone to: the marks there, at once
+  coachReading.seek(coachReading.cur, 2);
+  assert.deepEqual(b.drawn.at(-1)[1], 'square e5 red');
+  assert.equal(b.marks.fen, b.node.fen, 'for the position the board shows there');
+  coachReading.seek(coachReading.cur, 0);
+  assert.deepEqual(b.drawn.at(-1)[1], '—');
+  // the last marks of a paragraph — after its last move — and of the reading stay a moment, then go
+  reset();
+  coachReading.markMin = 60;
+  const c = drawingBoard(['e4']);
+  coachSays({ text: 'Black replies 1...e5 [arrow e5d4].\n\nAnother paragraph [clear]. The square d4 [square d4] matters.' }, () => c);
+  await next();
+  assert.deepEqual(timeline(c), ['say Black replies 1... e5', 'draw arrow e5d4 green', 'say Another paragraph.'], 'still there as the next paragraph begins');
+  await new Promise(r => setTimeout(r, 90));
+  assert.deepEqual(c.drawn.at(-1)[1], '—', 'and off a moment after it came');
+  await next();
+  await next();
+  assert.equal(coachReading.playing, false);
+  assert.deepEqual(c.drawn.at(-1)[1], 'square d4 yellow', 'the end of the reading: still there');
+  await new Promise(r => setTimeout(r, 90));
+  assert.deepEqual(c.drawn.at(-1)[1], '—', 'then off');
+  // a question on the board: the moves it names not played, its marks drawn
+  reset();
+  coachReading.markMin = 0;
+  const q = drawingBoard(['e4']);
+  q.moves = false;
+  coachSays({ text: 'Find the best reply to 1. e4 [square e4 red]: is 1...c5 good?' }, () => q);
+  await next();
+  assert.deepEqual([q.shown, q.drawn.map(([, what]) => what)], [[], ['square e4 red', '—']]);
+  // what a screen shows of them: on its game, at their position, while the voice is on
+  const m = { fen: q.node.fen, shapes: [], squares: {}, tree: q.tree };
+  assert.equal(marksHere(m, q.tree, q.node.fen), m);
+  assert.equal(marksHere(m, q.tree, q.tree.root.fen), null, 'another position');
+  assert.equal(marksHere(m, new Tree(), q.node.fen), null, 'another game');
+  setState({ settings: { language: 'English', voice: { enabled: false, engine: 'browser', rate: 1 } } });
+  assert.equal(marksHere(m, q.tree, q.node.fen), null, 'the voice off');
+  setState({ settings: { language: 'English', voice: { enabled: true, engine: 'browser', rate: 1 } } });
+  coachReading.markMin = 2000;
 });

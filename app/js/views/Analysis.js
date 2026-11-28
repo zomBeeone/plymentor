@@ -16,6 +16,7 @@ import { Explorer } from '../components/Explorer.js';
 import { useCoachHandle } from '../components/coachHandle.js';
 import { CoachPanel } from '../components/CoachPanel.js';
 import { useCoachScreen, takePendingUi } from '../coachTerm.js';
+import { marksHere } from '../coachReading.js';
 import { EvalGraph } from '../components/EvalGraph.js';
 import { repKey, tryPos, fenOf, posFromFen, turnOf, gameOver, INITIAL_FEN } from '../chess.js';
 import { cls, stored, store, formatScore, JUDGEMENT_LABEL, download, formatDate, resultFor } from '../util.js';
@@ -34,6 +35,7 @@ const ui = {
   question: null,
   caption: null,
   coachShapes: null,
+  voiceMarks: null, // what the coach draws as its voice talks (coachReading.js), with the tree it is for
   coachKey: stored('analysis.coachKey', 'analysis.free'),
   stashes: [], // what the board showed before, newest last ("↩ Back to …"): a game, your analysis, a paused training game
   judging: new Set(),
@@ -362,6 +364,12 @@ function showSaid(node, withSound) {
   if (withSound && node.uci) moveSound(node);
 }
 
+/** What the coach draws on the board as its voice talks (arrows, pieces, squares: coachReading.js), or null: none. */
+function drawSaid(marks) {
+  ui.voiceMarks = marks && { ...marks, tree: ctrl.tree };
+  ctrl.emit();
+}
+
 /** Leaves the training game; its moves stay on the board for analysis. */
 function closeGame({ ask = true, engineOn = false } = {}) {
   const p = ui.play;
@@ -456,7 +464,9 @@ export function Analysis({ route }) {
       } else return false;
       return true;
     },
-    () => ((ui.play && !ui.play.result) || (ui.question && repKey(ui.question.fen) === repKey(ctrl.node.fen)) ? null : { tree: ctrl.tree, node: ctrl.node, show: showSaid }),
+    // (its moves not in a training game being played, nor while the student is asked to find a move there — its marks
+    // there too)
+    () => ({ tree: ctrl.tree, node: ctrl.node, show: showSaid, draw: drawSaid, moves: !((ui.play && !ui.play.result) || (ui.question && repKey(ui.question.fen) === repKey(ctrl.node.fen))) }),
   );
   useEffect(() => {
     const ev = takePendingUi(); // shown by the coach while another screen was open
@@ -576,6 +586,8 @@ export function Analysis({ route }) {
   const best = live?.lines?.[0]?.pv?.[0];
   if (!p && engineOn && best && s.settings?.board?.bestArrow !== false) shapes.push({ orig: best.slice(0, 2), dest: best.slice(2, 4), brush: 'paleBlue' });
   if (ui.coachShapes && repKey(ui.coachShapes.fen) === repKey(node.fen)) shapes.push(...ui.coachShapes.shapes);
+  const said = marksHere(ui.voiceMarks, ctrl.tree, node.fen);
+  if (said) shapes.push(...said.shapes);
   if (!p && node.shapes.length) shapes.push(...node.shapes); // the arrows and circles of the PGN's comments
   if (node.judge?.classification && node.uci && (!p || node.color === p.color)) shapes.push(glyphShape(node.uci.slice(2, 4), node.judge.classification));
   const caption = ui.caption && repKey(ui.caption.fen) === repKey(node.fen) ? ui.caption.text : null;
@@ -675,6 +687,7 @@ export function Analysis({ route }) {
             movable=${p ? (yourMove ? p.color : false) : 'both'}
             onMove=${p ? playGameMove : onMove}
             shapes=${shapes}
+            highlights=${said?.squares}
             banner=${banner}
           />
         </div>
