@@ -4,6 +4,7 @@
 import { run, get, all, tx, now, json, exportDatabase, restoreDatabase } from './db.js';
 import { getSettings, updateSettings, publicSettings } from './settings.js';
 import { evaluate, evaluateMove, playMove, PLAY_LEVELS, engineInfo, restartEngines } from './engine/pool.js';
+import { maiaPredict, maiaMove, maiaInfo, stopMaia, studentRating } from './engine/maia.js';
 import { PgnImporter, listGames, getGame, collections, players, explorer, myNames, allGameIds, deleteGames } from './games.js';
 import { importFromLichess, importFromChessCom, lichessExplorer } from './online.js';
 import { lookup, bookMoves, search as searchOpenings, openingCount } from './chess/openings.js';
@@ -63,6 +64,7 @@ export const setStorageInfo = info => Object.assign(storage, info);
 route('GET', '/api/status', async () => ({
   version: APP_VERSION,
   engine: await engineInfo(),
+  maia: maiaInfo(),
   openings: openingCount(),
   games: get('SELECT COUNT(*) n FROM games').n,
   analyzed: get('SELECT COUNT(*) n FROM analyses').n,
@@ -77,7 +79,10 @@ route('POST', '/api/settings', ({ body }) => {
   else patch.lichessToken = String(patch.lichessToken).trim();
   const before = JSON.stringify(getSettings().engine);
   updateSettings(patch);
-  if (JSON.stringify(getSettings().engine) !== before) restartEngines();
+  if (JSON.stringify(getSettings().engine) !== before) {
+    restartEngines();
+    stopMaia(); // (started again with its new threads when next asked)
+  }
   return publicSettings();
 });
 
@@ -100,6 +105,18 @@ route('POST', '/api/engine/play', ({ body }) => {
 });
 
 route('GET', '/api/engine/levels', () => PLAY_LEVELS);
+
+// Maia, the human-like engine: what players of a rating choose (the live panel streams through the worker's 'maia'
+// messages), and its move in a training game.
+route('POST', '/api/maia/predict', ({ body }) => {
+  const { fen, ratings, opponent } = obj(body);
+  return maiaPredict(fen, { ratings: Array.isArray(ratings) ? ratings.slice(0, 12) : undefined, opponent });
+});
+
+route('POST', '/api/maia/play', ({ body }) => {
+  const { fen, rating } = obj(body);
+  return maiaMove(fen, rating, { opponent: studentRating() ?? undefined });
+});
 
 route('GET', '/api/position/features', ({ query }) => ({ text: describePosition(posFromFen(fenParam(query))) }));
 

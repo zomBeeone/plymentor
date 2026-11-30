@@ -11,6 +11,8 @@ import { engine, useLiveEval, engineSwitches, setEngineSwitch, useEngineSwitch }
 import { Board } from '../components/Board.js';
 import { EvalBar } from '../components/EvalBar.js';
 import { EnginePanel } from '../components/EnginePanel.js';
+import { MaiaPanel } from '../components/MaiaPanel.js';
+import { useMaia, useMaiaLive, maiaShapes, maiaContext, maiaLiveData, maiaSwitches, setMaiaSwitch, setMaiaRating } from '../maia.js';
 import { MoveList, MoveComment, NoteBox, commentMark, tooltip } from '../components/MoveList.js';
 import { Explorer } from '../components/Explorer.js';
 import { useCoachHandle } from '../components/coachHandle.js';
@@ -181,6 +183,9 @@ export function Openings({ route }) {
   const switchOn = useEngineSwitch('openings');
   const engineOn = switchOn && !d; // a drill is a test: no engine
   const live = useLiveEval(engineOn ? node.fen : '__off__');
+  // Maia beside Stockfish: what players of a rating choose here (its own switch; none in a drill either)
+  const maia = useMaia('openings');
+  const maiaData = useMaiaLive(node.fen, maia.rating, maia.on && !d);
 
   const setSide = id => {
     os.compactTab = id;
@@ -237,6 +242,7 @@ export function Openings({ route }) {
       ucis: ctrl.tree.ucis(at),
       drill: os.drill ? { color: os.drill.color, group: os.drill.group?.name, learn: !!os.drill.learn } : undefined,
       engine: !os.drill && engineSwitches().openings && ev?.lines?.length ? { depth: ev.depth, lines: ev.lines.map(l => ({ score: l.score, pv: (l.pv || []).slice(0, 12) })) } : undefined,
+      maia: !os.drill && maiaSwitches().openings ? maiaContext(maiaLiveData(at.fen)) : undefined,
       question: os.question && repKey(os.question.fen) === repKey(at.fen) ? true : undefined,
       comment: os.drill ? undefined : repNotes(at, os.repColor).join(' / ') || undefined,
       commentFrom: 'repertoire',
@@ -696,6 +702,7 @@ export function Openings({ route }) {
   const best = live?.lines?.[0]?.pv?.[0];
   const shapes = d ? d.arrows : repHere.map(e => ({ orig: e.uci.slice(0, 2), dest: e.uci.slice(2, 4), brush: studentMove(node) ? 'paleGreen' : 'paleGrey' }));
   if (!d && engineOn && best && s.settings?.board?.bestArrow !== false) shapes.push({ orig: best.slice(0, 2), dest: best.slice(2, 4), brush: 'paleBlue' });
+  if (!d && maiaData && s.settings?.board?.bestArrow !== false) shapes.push(...maiaShapes(maiaData));
   if (!d && os.coachShapes && repKey(os.coachShapes.fen) === hereKey) shapes.push(...os.coachShapes.shapes);
   const said = d ? null : marksHere(os.voiceMarks, ctrl.tree, node.fen);
   if (said) shapes.push(...said.shapes);
@@ -713,6 +720,14 @@ export function Openings({ route }) {
       store('openings.multipv', n);
       rerender();
     }}
+    onPlay=${onMove}
+  /><${MaiaPanel}
+    fen=${node.fen}
+    data=${maiaData}
+    enabled=${maia.on}
+    onToggle=${() => setMaiaSwitch('openings', !maiaSwitches().openings)}
+    rating=${maia.rating}
+    onRating=${setMaiaRating}
     onPlay=${onMove}
   /></div>`;
   const moves = html`<${MoveList} tree=${ctrl.tree} current=${node} onSelect=${n => ctrl.goto(n)} comments=${notes} />`;

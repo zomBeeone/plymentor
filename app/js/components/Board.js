@@ -7,6 +7,8 @@ import { state } from '../store.js';
 import { holding } from '../hold.js';
 
 const GLYPH_COLORS = { great: '#0ca30c', inaccuracy: '#fab219', mistake: '#ec835a', blunder: '#d03b3b' };
+// (the arrows of Maia's likely moves: chessground's own brushes are the coach's marks and Stockfish's pale blue)
+const MAIA_BRUSH = { key: 'mo', color: '#d9822b', opacity: 0.8, lineWidth: 10 };
 const GLYPHS = { great: '!!', inaccuracy: '?!', mistake: '?', blunder: '??' };
 
 /** A judgement badge drawn in the corner of a square (chessground custom SVG, 100x100 square space). */
@@ -44,7 +46,7 @@ function cgConfig(p) {
     coordinates: p.coordinates !== false && state.settings?.board?.coords !== false,
     viewOnly: !!p.viewOnly,
     movable: { free: false, color: canMove ? turn : undefined, dests: canMove ? destsOf(pos) : new Map(), showDests: true },
-    drawable: { enabled: !p.viewOnly, visible: true, autoShapes: (p.shapes || []).filter(Boolean) },
+    drawable: { enabled: !p.viewOnly, visible: true, autoShapes: (p.shapes || []).filter(Boolean), brushes: { maia: MAIA_BRUSH } },
     highlight: { lastMove: true, check: true, custom: new Map(Object.entries(p.highlights || {})) },
     animation: { enabled: p.animation !== false && !holding(), duration: 180 },
     premovable: { enabled: false },

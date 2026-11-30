@@ -12,6 +12,8 @@ import { Board, glyphShape } from '../components/Board.js';
 import { EvalBar } from '../components/EvalBar.js';
 import { MoveList, MoveComment } from '../components/MoveList.js';
 import { EnginePanel } from '../components/EnginePanel.js';
+import { MaiaPanel } from '../components/MaiaPanel.js';
+import { useMaia, useMaiaLive, maiaShapes, maiaContext, maiaLiveData, maiaSwitches, setMaiaSwitch, setMaiaRating, MAIA_RATINGS, nearestMaiaRating, profileMaiaRating } from '../maia.js';
 import { Explorer } from '../components/Explorer.js';
 import { useCoachHandle } from '../components/coachHandle.js';
 import { CoachPanel } from '../components/CoachPanel.js';
@@ -40,8 +42,9 @@ const ui = {
   stashes: [], // what the board showed before, newest last ("↩ Back to …"): a game, your analysis, a paused training game
   judging: new Set(),
   loadedParams: null,
-  // The training game against Stockfish, while one is on the board:
-  // { color, level, levelLabel, coachMode, tree, tip (the game's latest move), result, thinking, stopped }
+  // The training game, while one is on the board — against Stockfish at a strength (level) or Maia at a rating:
+  // { color, opponent ('stockfish' | 'maia'), level, rating, levelLabel, coachMode, tree, tip (the game's latest move),
+  //   result, thinking, stopped }
   play: null,
   coach: null, // the handle of the board's coach panel
 };
@@ -181,6 +184,7 @@ function contextFor(node, coach) {
     gameId: ui.gameId || undefined,
     note: ui.game?.dbGame !== undefined ? `On the board: game #${ui.game.dbGame} of the student's game database (${ui.game.database}), ${ui.game.white} – ${ui.game.black} ${ui.game.result}${ui.game.event ? `, ${ui.game.event}` : ''} (get_database_game reads it).` : undefined,
     engine: live?.lines?.length ? { depth: live.depth, lines: live.lines.map(l => ({ score: l.score, pv: (l.pv || []).slice(0, 12) })) } : undefined,
+    maia: maiaSwitches().board ? maiaContext(maiaLiveData(node.fen)) : undefined,
     lastMove: node.judge ? { san: node.san, classification: node.judge.classification, best: node.judge.best, scoreAfter: node.judge.scoreAfter } : undefined,
     lastComment: coach?.lastNote?.() || undefined,
     comment: commentsOf(node).join(' ').slice(0, 1000) || undefined,
@@ -188,7 +192,7 @@ function contextFor(node, coach) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Training games against Stockfish
+// Training games: against Stockfish at one of its strengths, or against Maia, which plays like the players of a rating
 
 /** What the coach sees during a training game (no engine lines: the student is playing). */
 function playContext(node, p) {
@@ -196,7 +200,7 @@ function playContext(node, p) {
     mode: 'play',
     startFen: p.tree.isStandardStart ? undefined : p.tree.startFen,
     ucis: p.tree.ucis(node),
-    play: { level: p.levelLabel, color: p.color, byCoach: p.byCoach || undefined, goal: p.goal || undefined },
+    play: { opponent: p.opponent, level: p.levelLabel, rating: p.rating ?? undefined, color: p.color, byCoach: p.byCoach || undefined, goal: p.goal || undefined },
     lastMove: node.judge ? { san: node.san, classification: node.judge.classification, best: node.judge.best, scoreAfter: node.judge.scoreAfter } : undefined,
     note: p.result
       ? `The training game is over: ${p.result.result} (${p.result.reason}).`
@@ -215,13 +219,13 @@ const canTakeBack = p => !!p && !p.thinking && p.tree.path(p.tip).slice(p.tree.p
  * `fen`. byCoach: the coach started it (start_training_game) — whatever was on the board waits behind "↩ Back to …",
  * a game in progress too; goal: what the coach asked the student to aim for.
  */
-function startGame({ color, level, levelLabel, coachMode, fen, tree: given = null, start = null, goal = null, byCoach = false }) {
+function startGame({ color, opponent = 'stockfish', level = null, rating = null, levelLabel, coachMode, fen, tree: given = null, start = null, goal = null, byCoach = false }) {
   if (byCoach && (ui.play || ui.gameId || ctrl.tree.root.children.length)) pushStash(ui.play ? (ui.play.result ? 'your last game' : 'your game') : ui.gameId ? 'the game' : 'your analysis');
   else if (!ui.play && (ui.gameId || ctrl.tree.root.children.length)) pushStash(ui.gameId ? 'the game' : 'your analysis');
   else if (ui.play) ui.play.stopped = true; // a new game replaces the one on the board
   const tree = given || new Tree(fen);
   const tip = start || tree.root;
-  const p = { color, level, levelLabel, coachMode, tree, start: tip, tip, result: null, thinking: false, stopped: false, goal, byCoach };
+  const p = { color, opponent, level, rating, levelLabel, coachMode, tree, start: tip, tip, result: null, thinking: false, stopped: false, goal, byCoach };
   ui.play = p;
   ui.game = null;
   ui.gameId = null;
@@ -235,7 +239,8 @@ function startGame({ color, level, levelLabel, coachMode, fen, tree: given = nul
 
 /**
  * The coach makes the student play (start_training_game): from its position, or after the moves of an opening (they
- * stay in the move list), at the strength it chose — or the one the student last chose.
+ * stay in the move list), against Stockfish at the strength it chose — or the one the student last chose — or against
+ * Maia at the rating it chose (else the student's last for a game, else their own).
  */
 async function startCoachGame(ev) {
   const pos = tryPos(ev.fen);
@@ -246,12 +251,16 @@ async function startCoachGame(ev) {
     tree = new Tree(fenOf(pos));
     start = tree.root;
   }
-  levels ||= await get('/api/engine/levels').catch(() => null);
-  const level = Number(ev.level) || Number(stored('play.level', 5));
+  const maia = ev.opponent === 'maia';
+  if (!maia) levels ||= await get('/api/engine/levels').catch(() => null);
+  const level = maia ? null : Number(ev.level) || Number(stored('play.level', 5));
+  const rating = maia ? nearestMaiaRating(ev.rating || stored('play.maiaRating', null) || profileMaiaRating() || 1500) : null;
   startGame({
     color: ev.color === 'black' ? 'black' : 'white',
+    opponent: maia ? 'maia' : 'stockfish',
     level,
-    levelLabel: levels?.find(l => l.id === level)?.label || `level ${level}`,
+    rating,
+    levelLabel: maia ? `Maia ${rating}` : levels?.find(l => l.id === level)?.label || `level ${level}`,
     coachMode: ['mistakes', 'all', 'off'].includes(ev.comments) ? ev.comments : 'mistakes',
     tree,
     start,
@@ -266,7 +275,7 @@ async function engineMove(p) {
   ctrl.emit();
   const from = p.tip;
   try {
-    const r = await post('/api/engine/play', { fen: from.fen, level: p.level });
+    const r = p.opponent === 'maia' ? await post('/api/maia/play', { fen: from.fen, rating: p.rating }) : await post('/api/engine/play', { fen: from.fen, level: p.level });
     if (p.result || p.stopped || p.tip !== from || !r.uci) return;
     const added = p.tree.addMove(from, r.uci);
     if (!added) return;
@@ -393,6 +402,9 @@ export function Analysis({ route }) {
   const p = ui.play;
   const engineOn = useEngineSwitch('board');
   const live = useLiveEval(engineOn && !p ? node.fen : '__off__');
+  // Maia beside Stockfish (its own switch; hidden in a training game, as Stockfish is)
+  const maia = useMaia('board');
+  const maiaData = useMaiaLive(node.fen, maia.rating, maia.on && !p);
   const compact = useMedia('(max-width: 1280px)');
   const split = useBoardSplits('analysis');
   const [modal, setModal] = useState(null);
@@ -585,6 +597,7 @@ export function Analysis({ route }) {
   const shapes = [];
   const best = live?.lines?.[0]?.pv?.[0];
   if (!p && engineOn && best && s.settings?.board?.bestArrow !== false) shapes.push({ orig: best.slice(0, 2), dest: best.slice(2, 4), brush: 'paleBlue' });
+  if (maiaData && s.settings?.board?.bestArrow !== false) shapes.push(...maiaShapes(maiaData));
   if (ui.coachShapes && repKey(ui.coachShapes.fen) === repKey(node.fen)) shapes.push(...ui.coachShapes.shapes);
   const said = marksHere(ui.voiceMarks, ctrl.tree, node.fen);
   if (said) shapes.push(...said.shapes);
@@ -597,7 +610,7 @@ export function Analysis({ route }) {
     ? !p.result && node !== p.tip
       ? 'An earlier position — ⏭ takes you back to the game'
       : p.thinking
-        ? 'Stockfish is thinking…'
+        ? `${p.opponent === 'maia' ? 'Maia' : 'Stockfish'} is thinking…`
         : null
     : asking
       ? 'Your turn — play your answer on the board'
@@ -654,6 +667,15 @@ export function Analysis({ route }) {
     }}
     onPlay=${onMove}
   />`;
+  const maiaPanel = html`<${MaiaPanel}
+    fen=${node.fen}
+    data=${maiaData}
+    enabled=${maia.on}
+    onToggle=${() => setMaiaSwitch('board', !maiaSwitches().board)}
+    rating=${maia.rating}
+    onRating=${setMaiaRating}
+    onPlay=${onMove}
+  />`;
 
   const moves = html`<${MoveList} tree=${ctrl.tree} current=${node} onSelect=${n => ctrl.goto(n)} result=${p ? p.result?.result : g?.result} />`;
   const comment = !p && html`<${MoveComment} node=${node} />`; // (under the moves: the comment of the move on the board)
@@ -707,7 +729,7 @@ export function Analysis({ route }) {
                 <button class="btn small" onClick=${() => setModal('play')}>New game</button>
                 <button class="btn small ghost" title="Leave the game; its moves stay on the board" onClick=${() => closeGame({ ask: !p.result })}>${p.result ? 'Close' : 'Stop'}</button>`
             : html`<span class="spacer"></span>
-                <button class="btn small blue" title="Play a training game against Stockfish" onClick=${() => setModal('play')}>♟ Play vs Stockfish</button>
+                <button class="btn small blue" title="Play a training game against Stockfish or Maia" onClick=${() => setModal('play')}>♟ Play a training game</button>
                 <button class="btn small" onClick=${() => setModal('load')}>Load PGN / FEN</button>
                 <button class="btn small" title="Download the current tree as PGN" onClick=${() =>
                   download(`${g ? `${g.white}-${g.black}` : 'analysis'}.pgn`, ctrl.tree.toPgn(g ? { White: g.white, Black: g.black, Result: g.result, Date: g.date || '????.??.??', Event: g.event || '?' } : {}))}>Save PGN</button>
@@ -723,7 +745,7 @@ export function Analysis({ route }) {
               <div class="panel-head"><span class="title">Training game</span><span class="spacer"></span><span class="muted ellipsis" style="font-size:12px">vs ${p.levelLabel} · you play ${p.color}</span></div>
               <div class="panel-body">${moves}</div>
             </div>`
-          : html`<div class="panel" style="flex:none">${enginePanel}</div>
+          : html`<div class="panel" style="flex:none">${enginePanel}${maiaPanel}</div>
             <div class="panel grow">
               <div class="panel-head"><div class="tabs">${tabs.map(([id, label]) => html`<button class=${cls('tab', ui.tab === id && 'active')} onClick=${() => setTab(id)}>${label}</button>`)}</div></div>
               <div class="panel-body">${ui.tab === 'moves' ? moves : ui.tab === 'explorer' ? explorer : gameTab}</div>
@@ -737,7 +759,7 @@ export function Analysis({ route }) {
         </div></div></div>`}
         ${!compact || compactTab === 'coach'
           ? html`<div class="grow" style="min-height:0">${coachPanel}</div>`
-          : html`<div class="panel grow"><div class="panel-body">${compactTab === 'moves' ? moves : compactTab === 'engine' ? enginePanel : compactTab === 'explorer' ? explorer : gameTab}</div>${compactTab === 'moves' && comment}</div>`}
+          : html`<div class="panel grow"><div class="panel-body">${compactTab === 'moves' ? moves : compactTab === 'engine' ? html`${enginePanel}${maiaPanel}` : compactTab === 'explorer' ? explorer : gameTab}</div>${compactTab === 'moves' && comment}</div>`}
       </div>
       ${modal === 'load' && html`<${LoadModal} onClose=${() => setModal(null)} onLoadTree=${loadTree} />`}
       ${modal === 'play' && html`<${PlayModal} onClose=${() => setModal(null)} onStart=${startGame} />`}
@@ -785,7 +807,7 @@ function GameTab({ game, node, coach }) {
   const s = useStore();
   const [busy, setBusy] = useState(false);
   if (!game)
-    return html`<div class="empty"><p>No game loaded.</p><p>Open a game from <a href="#/games">your library</a>, paste a PGN with “Load PGN / FEN”, play a training game with “Play vs Stockfish”, or just play moves on the board.</p></div>`;
+    return html`<div class="empty"><p>No game loaded.</p><p>Open a game from <a href="#/games">your library</a>, paste a PGN with “Load PGN / FEN”, play a training game with “Play a training game”, or just play moves on the board.</p></div>`;
   if (game.dbGame !== undefined) return html`<${DatabaseGameTab} game=${game} node=${node} />`;
   const a = game.analysis;
   const job = s.jobs.find(j => j.status === 'running' && j.params?.gameIds?.includes(game.id));
@@ -895,11 +917,16 @@ function LoadModal({ onClose, onLoadTree }) {
   </div>`;
 }
 
-/** New training game: colour, Stockfish's strength, the coach's comments and the starting position. */
+/**
+ * New training game: colour, the opponent — Stockfish at a strength, or Maia at a rating —, the coach's comments and
+ * the starting position.
+ */
 function PlayModal({ onClose, onStart }) {
   const [list, setList] = useState(levels);
   const [colorChoice, setColorChoice] = useState(() => stored('play.colorChoice', 'white'));
+  const [opponent, setOpponent] = useState(() => (stored('play.opponent', 'stockfish') === 'maia' ? 'maia' : 'stockfish'));
   const [level, setLevel] = useState(() => Number(stored('play.level', 5)));
+  const [rating, setRating] = useState(() => nearestMaiaRating(stored('play.maiaRating', null) || profileMaiaRating() || 1500));
   const [coachMode, setCoachMode] = useState(() => stored('play.coach', 'mistakes'));
   const [startPos, setStartPos] = useState(() => stored('play.start', 'initial'));
   const [fen, setFen] = useState('');
@@ -924,27 +951,39 @@ function PlayModal({ onClose, onStart }) {
     }
     if (gameOver(posFromFen(f))) return toast('The game is already over in that position.', 'error');
     store('play.colorChoice', colorChoice);
-    store('play.level', level);
+    store('play.opponent', opponent);
+    if (opponent === 'maia') store('play.maiaRating', rating);
+    else store('play.level', level);
     store('play.coach', coachMode);
     store('play.start', startPos);
     const color = colorChoice === 'random' ? (Math.random() < 0.5 ? 'white' : 'black') : colorChoice;
-    const levelLabel = list?.find(l => l.id === level)?.label || `level ${level}`;
-    onStart({ color, level, levelLabel, coachMode, fen: f });
+    const maia = opponent === 'maia';
+    const levelLabel = maia ? `Maia ${rating}` : list?.find(l => l.id === level)?.label || `level ${level}`;
+    onStart({ color, opponent, level: maia ? null : level, rating: maia ? rating : null, levelLabel, coachMode, fen: f });
     onClose();
   };
 
   return html`<div class="modal-backdrop" onClick=${onClose}>
     <div class="modal" onClick=${e => e.stopPropagation()}>
-      <h2>Play a training game against Stockfish</h2>
+      <h2>Play a training game</h2>
       <div class="settings-grid">
         <label class="field"><span>Your colour</span>
           <select value=${colorChoice} onChange=${e => setColorChoice(e.currentTarget.value)}>
             <option value="white">White</option><option value="black">Black</option><option value="random">Random</option>
           </select></label>
-        <label class="field"><span>Opponent strength</span>
-          <select value=${level} onChange=${e => setLevel(Number(e.currentTarget.value))}>
-            ${(list || []).map(l => html`<option value=${l.id}>${l.label}</option>`)}
+        <label class="field"><span>Opponent</span>
+          <select value=${opponent} onChange=${e => setOpponent(e.currentTarget.value)}>
+            <option value="stockfish">Stockfish</option><option value="maia">Maia — plays like a human</option>
           </select></label>
+        ${opponent === 'maia'
+          ? html`<label class="field"><span>Maia's rating</span>
+              <select value=${rating} onChange=${e => setRating(Number(e.currentTarget.value))}>
+                ${MAIA_RATINGS.map(r => html`<option value=${r}>${r}</option>`)}
+              </select></label>`
+          : html`<label class="field"><span>Opponent strength</span>
+              <select value=${level} onChange=${e => setLevel(Number(e.currentTarget.value))}>
+                ${(list || []).map(l => html`<option value=${l.id}>${l.label}</option>`)}
+              </select></label>`}
         <label class="field"><span>Coach comments</span>
           <select value=${coachMode} onChange=${e => setCoachMode(e.currentTarget.value)}>
             <option value="mistakes">On my mistakes</option><option value="all">On every move</option><option value="off">Off (review at the end)</option>
@@ -955,8 +994,8 @@ function PlayModal({ onClose, onStart }) {
           </select></label>
       </div>
       ${startPos === 'fen' && html`<input type="text" style="width:100%;margin-top:10px" placeholder="FEN" value=${fen} onInput=${e => setFen(e.currentTarget.value)} />`}
-      <p class="muted" style="margin:12px 0 0">Every move you play is judged by Stockfish. The engine lines and the evaluation bar are hidden until the game ends${coachReady() ? '; your coach comments as you go' : ''}.</p>
-      <div class="actions"><button class="btn ghost" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!list} onClick=${start}>Start game</button></div>
+      <p class="muted" style="margin:12px 0 0">${opponent === 'maia' ? `Maia plays the moves players rated ${rating} choose (Lichess ratings), their mistakes too. ` : ''}Every move you play is judged by Stockfish. The engine lines and the evaluation bar are hidden until the game ends${coachReady() ? '; your coach comments as you go' : ''}.</p>
+      <div class="actions"><button class="btn ghost" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${opponent !== 'maia' && !list} onClick=${start}>Start game</button></div>
     </div>
   </div>`;
 }

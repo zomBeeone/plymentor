@@ -44,6 +44,8 @@ function defaults() {
       batchThreads: 1,
       batchHash: 16,
       batchPreset: 'standard',
+      // Maia, the human-like engine (its network, while it predicts a position: a twentieth of a second or so)
+      maiaThreads: Math.max(1, Math.min(4, Math.floor(cores / 4))),
     },
     board: { theme: 'brown', pieces: 'cburnett', sound: true, coords: true, bestArrow: true, evalBar: true },
     lichessToken: '',
@@ -105,6 +107,7 @@ function normalize(s) {
       batchThreads: int(s.engine?.batchThreads, 1, cores, d.engine.batchThreads),
       batchHash: int(s.engine?.batchHash, 1, 256, d.engine.batchHash),
       batchPreset: Object.hasOwn(BATCH_PRESETS, s.engine?.batchPreset) ? s.engine.batchPreset : d.engine.batchPreset,
+      maiaThreads: int(s.engine?.maiaThreads, 1, Math.min(cores, 8), d.engine.maiaThreads),
     },
     board: {
       theme: text(s.board?.theme, 40) || d.board.theme,

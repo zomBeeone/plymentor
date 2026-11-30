@@ -1,7 +1,7 @@
 // The tools the coach (Claude Code, Codex or Antigravity CLI) can call through the "plymentor" MCP server.
 // Definitions live here because both sides need them: the coach host (desktop/host.js) lists them to the coach, the
 // window runs them.
-// - Most tools run in the window (Stockfish, chess logic, the student's games — app/js/backend/coach/tools.js).
+// - Most tools run in the window (Stockfish, Maia, chess logic, the student's games — app/js/backend/coach/tools.js).
 // - BOOK_TOOLS run in the window's own thread (app/js/books/coach.js): only it can read a PDF or an EPUB.
 // - HOST_TOOLS run in the coach host itself: the coach's notes about the student (a file on the student's computer) and
 //   the game database the student added (a Scid 5 database, kept by the main process).
@@ -9,6 +9,8 @@
 import { MOTIF_LABELS } from './motifs.js';
 
 const fenProp = { type: 'string', description: 'Full FEN of the position (6 fields).' };
+// Maia's ratings: those of the Lichess games it learnt from
+const maiaRatingProp = description => ({ type: 'integer', minimum: 600, maximum: 2600, description });
 const bookProp = { type: 'string', description: 'The book: its id from list_books, or words of its title. Left out: the book the student opened last.' };
 
 /**
@@ -24,7 +26,7 @@ export const SCREENS = {
   settings: { view: 'settings', label: 'Settings', tabs: [], coach: false },
 };
 
-/** The student's live Stockfish switches (engine.js), each a screen's, as the coach's tools name them. */
+/** The student's live Stockfish and Maia switches (engine.js, maia.js), each a screen's, as the coach's tools name them. */
 export const ENGINE_LABELS = { board: 'Board', openings: 'Openings', books: 'Book reader' };
 
 export const TOOL_DEFS = [
@@ -32,7 +34,7 @@ export const TOOL_DEFS = [
     name: 'get_board_state',
     readOnly: true,
     description:
-      "What the student sees in the app right now: the active screen, the loaded game, the moves played, the current position (FEN, ASCII board, pieces), whether their live Stockfish analysis is on (with its lines when it is) and the judgement of the last move. Call it before talking about \"this position\" or \"my move\" — the student may have moved since you last looked; its answer then begins with what changed (the moves played since, a step back, another line). The position it gives is the one to talk about, never one you saw earlier.",
+      "What the student sees in the app right now: the active screen, the loaded game, the moves played, the current position (FEN, ASCII board, pieces), whether their live Stockfish analysis and their live Maia (the moves human players choose) are on (with what they show when they are) and the judgement of the last move. Call it before talking about \"this position\" or \"my move\" — the student may have moved since you last looked; its answer then begins with what changed (the moves played since, a step back, another line). The position it gives is the one to talk about, never one you saw earlier.",
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -60,6 +62,29 @@ export const TOOL_DEFS = [
       type: 'object',
       properties: { fen: fenProp, move: { type: 'string', description: 'The move in SAN (e.g. "Nf3", "O-O") or UCI (e.g. "g1f3").' } },
       required: ['fen', 'move'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'maia_moves',
+    readOnly: true,
+    description:
+      "Ask Maia — Maia 3, a neural network of the University of Toronto trained on millions of Lichess games to play like people of a given rating — which moves players of that rating choose in a position, with how often each is chosen, and how such players' games go on from there (win/draw/loss for the side to move). It predicts what people play, not what is best: check its moves with analyze_position or evaluate_move. Use it to see a position through the student's eyes: the natural move at their level, the tempting mistake most of them make (and so what to warn them about), whether a trap works at a level, why a good move is hard to find (few players see it), what their opponents will most likely reply in their openings, or how a choice changes with the rating (several ratings at once, e.g. 1100, 1500 and 1900). Ratings are Lichess ratings, 600–2600.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        fen: fenProp,
+        ratings: {
+          type: 'array',
+          items: maiaRatingProp('A rating of the player to move.'),
+          minItems: 1,
+          maxItems: 6,
+          description: "The ratings (Lichess) of the player to move, e.g. [1500], or [1100, 1500, 1900] to compare levels. Default: the student's rating (from their settings), else 1500.",
+        },
+        opponent_rating: maiaRatingProp("The rating of the opponent (the side not to move). Default: the same as each rating."),
+        moves: { type: 'integer', minimum: 1, maximum: 10, description: 'How many of the most likely moves to list per rating (default 5).' },
+      },
+      required: ['fen'],
       additionalProperties: false,
     },
   },
@@ -278,11 +303,13 @@ export const TOOL_DEFS = [
   {
     name: 'set_engine',
     description:
-      "Switch the student's live Stockfish analysis on or off: the evaluation bar, the engine lines and the best-move arrow they see on the Board, on the Openings screen and on the Book reader's board (each screen has its own switch; get_board_state says whether it is on). Without screen: the screen the student is on — on a screen without live analysis, the Board's and the Openings screen's. Its lines and arrow give the best move away: when you ask the student to find a move (set_board with ask_move, a quiz) while it is on, switch it off first and back on once they have answered. Switch it when they ask, too. It only changes what the student sees: your own Stockfish tools always work.",
+      "Switch the student's live Stockfish analysis on or off: the evaluation bar, the engine lines and the best-move arrow they see on the Board, on the Openings screen and on the Book reader's board (each screen has its own switch; get_board_state says whether it is on) — or, with engine \"maia\", their live Maia: under Stockfish's lines, the moves players of a rating choose in the position on the board, with their share, and orange arrows on the board for the likeliest (its own switch on each of those screens; rating sets the rating it shows, on all of them). Both can be on at once. Without screen: the screen the student is on — on a screen without live analysis, the Board's and the Openings screen's. Stockfish's lines and arrow give the best move away, and Maia's the move most players would choose: when you ask the student to find a move (set_board with ask_move, a quiz) while one is on, switch it off first and back on once they have answered. Switch them when they ask, too. It only changes what the student sees: your own Stockfish and Maia tools always work.",
     input_schema: {
       type: 'object',
       properties: {
         on: { type: 'boolean', description: 'true switches it on, false off.' },
+        engine: { type: 'string', enum: ['stockfish', 'maia'], description: 'Which: Stockfish (the default) or Maia.' },
+        rating: maiaRatingProp('With engine "maia": the rating (Lichess) whose moves Maia shows the student (default: the one they chose).'),
         screen: {
           type: 'string',
           enum: ['board', 'openings', 'books', 'both'],
@@ -377,7 +404,7 @@ export const TOOL_DEFS = [
   {
     name: 'start_training_game',
     description:
-      "Make the student play it out against Stockfish: starts a training game on their Board screen (the app goes there) — a whole game from the initial position, an opening from its moves, or any position: an endgame to win or to hold, a middlegame plan to carry out, a defence to find. Their moves are judged as they play, Stockfish's analysis stays hidden, and a game in progress is paused (they can go back to it). You are asked to comment on their mistakes (or on every move, or on none — comments), and you get a message with the result when the game ends: review it then. Use it when playing a position out teaches more than talking about it, and tell the student what to aim for (goal).",
+      "Make the student play it out against Stockfish or against Maia: starts a training game on their Board screen (the app goes there) — a whole game from the initial position, an opening from its moves, or any position: an endgame to win or to hold, a middlegame plan to carry out, a defence to find. Stockfish plays at one of its strengths (level); Maia (opponent \"maia\") plays like a person of the rating you choose — the moves players of that rating choose, their typical mistakes too —, the most natural sparring partner for practising against people of a level, e.g. the student's own or a little above. Their moves are judged by Stockfish as they play, the engines' analysis stays hidden, and a game in progress is paused (they can go back to it). You are asked to comment on their mistakes (or on every move, or on none — comments), and you get a message with the result when the game ends: review it then. Use it when playing a position out teaches more than talking about it, and tell the student what to aim for (goal).",
     input_schema: {
       type: 'object',
       properties: {
@@ -390,12 +417,14 @@ export const TOOL_DEFS = [
           description: 'Or the moves from the initial position that lead to the starting position (SAN or UCI), e.g. an opening line to play on from.',
         },
         color: { type: 'string', enum: ['white', 'black'], description: "The student's side (default: the side to move)." },
+        opponent: { type: 'string', enum: ['stockfish', 'maia'], description: 'Who the student plays against: Stockfish (the default) or Maia, which plays like a person of a rating.' },
+        rating: maiaRatingProp("With opponent \"maia\": the rating (Lichess) Maia plays at (default: the one the student last chose for a game against it, else their own rating, else 1500)."),
         level: {
           type: 'integer',
           minimum: 1,
           maximum: 11,
           description:
-            "Stockfish's strength: 1 Beginner, 2 Novice, 3 Casual (~1300), 4 Club 1500, 5 Club 1700, 6 Strong 1900, 7 Expert 2100, 8 Master 2300, 9 IM 2500, 10 Super GM 2800, 11 Full strength (default: the strength the student last chose for a game).",
+            "With Stockfish: its strength, 1 Beginner, 2 Novice, 3 Casual (~1300), 4 Club 1500, 5 Club 1700, 6 Strong 1900, 7 Expert 2100, 8 Master 2300, 9 IM 2500, 10 Super GM 2800, 11 Full strength (default: the strength the student last chose for a game).",
         },
         comments: {
           type: 'string',
@@ -590,6 +619,8 @@ export function toolLabel(name, input) {
       return 'Analysing the position with Stockfish';
     case 'evaluate_move':
       return `Checking the move ${input?.move ?? ''}`;
+    case 'maia_moves':
+      return `Asking Maia what players${input?.ratings?.length ? ` rated ${input.ratings.join(', ')}` : ''} play here`;
     case 'play_moves':
       return `Verifying a line (${(input?.moves || []).slice(0, 4).join(' ')}${(input?.moves || []).length > 4 ? ' …' : ''})`;
     case 'get_position_features':
@@ -621,7 +652,7 @@ export function toolLabel(name, input) {
     case 'switch_screen':
       return SCREENS[input?.screen] ? `Switching to the ${SCREENS[input.screen].label} screen` : 'Switching screens';
     case 'set_engine':
-      return `Switching Stockfish ${input?.on ? 'on' : 'off'}`;
+      return `Switching ${input?.engine === 'maia' ? 'Maia' : 'Stockfish'} ${input?.on ? 'on' : 'off'}`;
     case 'create_exercise':
       return 'Saving an exercise';
     case 'get_repertoire':
@@ -631,7 +662,7 @@ export function toolLabel(name, input) {
     case 'edit_repertoire_group':
       return 'Updating your repertoire';
     case 'start_training_game':
-      return 'Starting a game against Stockfish';
+      return `Starting a game against ${input?.opponent === 'maia' ? `Maia${input?.rating ? ` ${input.rating}` : ''}` : 'Stockfish'}`;
     case 'list_books':
       return 'Looking at your books';
     case 'read_book':

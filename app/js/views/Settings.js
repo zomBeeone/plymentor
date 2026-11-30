@@ -448,6 +448,17 @@ export function Settings() {
     </div>
 
     <div class="card">
+      <h2>Maia (human-like moves)</h2>
+      <div class="muted" style="margin-bottom:10px">${s.status?.maia?.error
+        ? html`<span class="badge red">Not running</span> ${s.status.maia.error}`
+        : html`<span class="badge green">Maia 3</span> on this computer, beside Stockfish`}</div>
+      <div class="settings-grid" style="grid-template-columns: repeat(auto-fill, minmax(240px, 1fr))">
+        <${TextField} label="Maia threads" type="number" value=${e.maiaThreads} onSave=${v => save({ engine: { maiaThreads: v } })} />
+      </div>
+      <small class="muted">Maia, by the University of Toronto's CSSLab, learnt from millions of Lichess games which moves players of each rating choose. Turn it on next to Stockfish on the Board, the Openings screen and the Book reader, or play a training game against it.</small>
+    </div>
+
+    <div class="card">
       <h2>Board</h2>
       <div class="col">
         <div class="swatches">${BOARD_THEMES.map(

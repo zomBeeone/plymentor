@@ -1,4 +1,4 @@
-// The coach's tools that run in the Plymentor window: Stockfish, chess logic, and the student's games.
+// The coach's tools that run in the Plymentor window: Stockfish, Maia, chess logic, and the student's games.
 // The coach (a CLI on the student's computer) calls them through its MCP server and the app's coach host:
 // mcp.cjs -> coach host (main process) -> page -> this worker. Definitions and input validation are shared with the
 // coach host (shared/tools.js). The notes about the student (get/update_player_memory) are answered by the host itself.
@@ -7,6 +7,7 @@ import { run, get, tx, now, json } from '../db.js';
 import { posFromFen, fenOf, keyOf, parseMove, playLine, formatLine, moveLabel, moveFromUci, legalMoves, uciOf, ucisToSans, squareName, initialPos, outcomeText, ChessError, INITIAL_FEN } from '../chess/core.js';
 import { describePosition } from '../chess/features.js';
 import { evaluate, describeEval, evaluateMove, describeMoveEval, PLAY_LEVELS } from '../engine/pool.js';
+import { maiaPredict, describeMaia, studentRating } from '../engine/maia.js';
 import { lookup, bookMoves, bookPathTo, search as searchOpenings } from '../chess/openings.js';
 import { explorer, listGames, getGame, gameSummary, studentColor, myNames, allGameIds } from '../games.js';
 import { playerStats, describeStats } from '../analysis/stats.js';
@@ -36,6 +37,8 @@ export class ToolError extends Error {}
 
 const sideName = c => (c === 'white' ? 'White' : 'Black');
 const resolveFen = fen => (!fen || fen === 'startpos' ? INITIAL_FEN : fen);
+// (Maia's ratings on the student's screens: 600, 700 … 2600, as its panel and the new-game dialog offer them)
+const maiaShown = r => Math.max(600, Math.min(2600, Math.round(r / 100) * 100));
 const SPEAK_MAX = 100_000; // (characters a speak call says: an hour and more of a voice)
 
 function safePos(fen) {
@@ -250,6 +253,18 @@ const executors = {
     if (!parsed) throw new ToolError(`"${move}" is not a legal move in ${fenOf(pos)} (${sideName(pos.turn)} to move).`);
     const m = await evaluateMove(fenOf(pos), parsed.uci, { depth: 18, maxTime: 15_000 });
     return `${describeMoveEval(m)}\nFEN after the move: ${m.afterFen}`;
+  },
+
+  async maia_moves({ fen, ratings, opponent_rating, moves = 5 }) {
+    const pos = safePos(fen);
+    const pred = await maiaPredict(fenOf(pos), { ratings, opponent: opponent_rating });
+    if (pred.gameOver) return `Game over: ${pred.gameOver}`;
+    const whose = ratings?.length ? '' : studentRating() ? " (the student's rating, from their settings)" : ' (the student gave no rating in their settings: 1500)';
+    return [
+      `Maia 3 — what human players choose in ${fenOf(pos)}, ${sideName(pos.turn)} to move${whose}:`,
+      describeMaia(pred, moves),
+      "(What people play, not what is best: check the moves with analyze_position or evaluate_move.)",
+    ].join('\n');
   },
 
   async play_moves({ fen, moves }) {
@@ -524,7 +539,7 @@ const executors = {
 
   async make_move({ moves, arrows = [], highlights = [], caption, ask_move = false }, ctx) {
     if (ctx.screen?.view === 'play')
-      throw new ToolError("The student is playing a game against Stockfish, which makes the other side's moves. To show them something else, use set_board (it asks them to pause their game).");
+      throw new ToolError(`The student is playing a game against ${ctx.screen.context?.play?.opponent === 'maia' ? 'Maia' : 'Stockfish'}, which makes the other side's moves. To show them something else, use set_board (it asks them to pause their game).`);
     const board = boardLine(ctx.screen);
     if (!board) throw new ToolError("The student's screen shows no board to play on: put the position there with set_board first.");
     const from = board.positions.at(-1);
@@ -558,13 +573,31 @@ const executors = {
     return `Switched the app to the ${s.label} screen${t ? ` (${t} tab)` : ''}.${seen ? '' : ' Your panel is not shown there: the student reads your messages again on the Board, Openings (coach tab), Reports or Train screen — switch back when you are done there.'}`;
   },
 
-  async set_engine({ on, screen }, ctx) {
+  async set_engine({ on, screen, engine = 'stockfish', rating }, ctx) {
     const view = ctx.screen?.view;
     const here = ENGINE_SCREENS[view];
     const screens = screen === 'both' || (!screen && !here) ? ['board', 'openings'] : [screen || here];
-    ctx.emit({ type: 'ui', action: 'set_engine', screens, on });
+    const maia = engine === 'maia';
+    const shown = maia && rating !== undefined ? maiaShown(rating) : undefined;
+    // (Stockfish's switches as before; Maia's with its name, and its rating when one is given)
+    ctx.emit(maia ? { type: 'ui', action: 'set_engine', engine: 'maia', screens, on, ...(shown !== undefined && { rating: shown }) } : { type: 'ui', action: 'set_engine', screens, on });
     const state = on ? 'on' : 'off';
     const where = `the ${screens.map(s => ENGINE_LABELS[s]).join(' and ')} screen${screens.length > 1 ? 's' : ''}`;
+    if (maia) {
+      const before = ctx.screen?.maia;
+      const r = shown ?? ctx.screen?.maiaRating ?? studentRating() ?? 1500;
+      const L = [
+        before && screens.every(s => before[s] === on) && (!on || shown === undefined || shown === ctx.screen?.maiaRating)
+          ? `The student's live Maia on ${where} was already ${state}${on ? ` (at ${r})` : ''}.`
+          : on
+            ? `Switched on the student's live Maia on ${where}: under Stockfish's lines they see the moves players rated ${r} choose in the position on the board, with their share, and orange arrows on the board for the likeliest.`
+            : `Switched off the student's live Maia on ${where}: they no longer see the moves players choose there; your own maia_moves works as always.`,
+      ];
+      if (shown !== undefined && !on) L.push(`Its rating is ${shown} now, for when it is on again.`);
+      if (on && screens.includes(here) && view === 'play') L.push('It stays hidden while their training game is on the board, and shows when they leave the game.');
+      if (on && screens.includes(here) && view === 'drill') L.push('It stays hidden during the repertoire drill they are doing.');
+      return L.join(' ');
+    }
     const before = ctx.screen?.engines;
     const L = [
       before && screens.every(s => before[s] === on)
@@ -715,7 +748,7 @@ const executors = {
     }
   },
 
-  async start_training_game({ fen, moves_from_start: fromStart, color, level, comments = 'mistakes', goal }, ctx) {
+  async start_training_game({ fen, moves_from_start: fromStart, color, opponent = 'stockfish', rating, level, comments = 'mistakes', goal }, ctx) {
     let pos;
     let path = null;
     if (fromStart) {
@@ -729,7 +762,9 @@ const executors = {
     const over = outcomeText(pos);
     if (over) throw new ToolError(`The game is already over in that position (${over}): give one with moves to play.`);
     const side = color || pos.turn;
-    const strength = level ? PLAY_LEVELS.find(l => l.id === level) : null;
+    const maia = opponent === 'maia';
+    const strength = !maia && level ? PLAY_LEVELS.find(l => l.id === level) : null;
+    const shown = maia && rating !== undefined ? maiaShown(rating) : null;
     const aim = goal ? goal.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
     ctx.emit({
       type: 'ui',
@@ -737,13 +772,14 @@ const executors = {
       fen: fenOf(pos),
       path: path ? path.map(s => ({ uci: s.uci, san: s.san })) : null,
       color: side,
+      ...(maia && { opponent: 'maia', rating: shown }),
       level: strength?.id ?? null,
       comments,
       goal: aim || null,
     });
     const from = path ? `the position after ${formatLine(initialPos(), path.map(s => s.san))}` : keyOf(pos) === keyOf(initialPos()) ? 'the initial position' : `the position ${fenOf(pos)}`;
     return [
-      `Started a training game on the student's Board screen: they play ${side} against Stockfish (${strength ? strength.label : 'the strength they last chose for a game'}) from ${from}${aim ? `; the goal shown to them: ${aim}` : ''}. ${pos.turn === side ? 'It is their move.' : 'Stockfish moves first.'}`,
+      `Started a training game on the student's Board screen: they play ${side} against ${maia ? `Maia, which plays like people rated ${shown ?? 'the rating they last chose for a game against it (get_board_state shows it)'}` : `Stockfish (${strength ? strength.label : 'the strength they last chose for a game'})`} from ${from}${aim ? `; the goal shown to them: ${aim}` : ''}. ${pos.turn === side ? 'It is their move.' : `${maia ? 'Maia' : 'Stockfish'} moves first.`}${maia && level ? ' (level is Stockfish’s: Maia plays at a rating.)' : ''}`,
       comments === 'off' ? 'You are not asked about their moves during the game.' : comments === 'all' ? 'You are asked to comment on each of their moves as they play.' : 'You are asked to comment on their mistakes as they play.',
       'When the game ends you get a message with the result: review it with them then (get_board_state shows the game). A training game they were in the middle of is paused: they can go back to it.',
     ].join(' ');

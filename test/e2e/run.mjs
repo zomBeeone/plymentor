@@ -528,8 +528,34 @@ async function main() {
     await page.waitFor(`document.querySelector('.board-area .eval-bar') && !document.querySelector('.board-area .eval-bar.off')`, { what: 'the bar back' });
   });
 
+  await step('Maia beside Stockfish: the coach turns it on at a rating (set_engine), the student sees what players of that rating choose — the moves with their share, orange arrows beside Stockfish’s — and plays one from the panel, chooses another rating; the coach asks Maia itself (maia_moves) and turns it off', async () => {
+    // (on the Board, Stockfish on, at the start of the game the step before loaded)
+    const shapes = `[...document.querySelectorAll('.board-area svg.cg-shapes g[cgHash]')].map(g => g.getAttribute('cgHash'))`;
+    await ask(page, 'Please switch Maia on at 1100');
+    await page.waitFor(`/Your coach turned on Maia \\(1100\\) on the Board screen/.test(document.querySelector('.toasts')?.innerText || '')`, { timeout: 15000, what: 'the coach turning Maia on, and the toast' });
+    await page.waitFor(
+      `(m => !!m && !!m.querySelector('.switch.on') && m.querySelector('.maia-rating')?.value === '1100' && m.querySelectorAll('.maia-move').length >= 2 && /players rated 1100/.test(m.querySelector('.maia-move').title))(document.querySelector('.side-col.middle .engine.maia'))`,
+      { timeout: 30000, what: 'Maia’s moves at 1100 under Stockfish’s lines' },
+    );
+    await page.waitFor(`/maia set: ok/.test(document.querySelector('.xterm-rows')?.innerText || '')`, { timeout: 15000, what: 'the coach’s answer' });
+    await page.waitFor(`(h => h.some(x => /,maia(,|$)/.test(x)) && h.some(x => /,paleBlue(,|$)/.test(x)))(${shapes})`, { timeout: 30000, what: 'Maia’s orange arrows beside Stockfish’s' });
+    await page.waitFor(`/maia here: on/.test(document.querySelector('.xterm-rows')?.innerText || '') && /maia_moves: Players rated 1100/.test(document.querySelector('.xterm-rows')?.innerText || '')`, { timeout: 15000, what: 'the coach seeing it on, and asking Maia' });
+    assert(await page.eval(`!!document.querySelector('.side-col.middle .engine:not(.maia) .switch.on')`), 'Stockfish stays on');
+    // a move of Maia's panel, played on the board
+    const uci = await page.eval(`document.querySelector('.engine.maia .maia-move')?.dataset.uci`);
+    assert(/^[a-h][1-8][a-h][1-8]/.test(uci || ''), `Maia's move: ${uci}`);
+    await page.click('.engine.maia .maia-move');
+    await page.waitFor(`(ps => ps.some(p => p.cgKey === '${uci.slice(2, 4)}') && !ps.some(p => p.cgKey === '${uci.slice(0, 2)}'))([...document.querySelectorAll('.board-area cg-board piece:not(.fading)')])`, { what: `${uci} played from Maia's panel` });
+    // the student's own rating choice
+    await page.eval(`(s => { s.value = '1900'; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })(document.querySelector('.engine.maia .maia-rating'))`);
+    await page.waitFor(`/players rated 1900/.test(document.querySelector('.engine.maia .maia-move')?.title || '')`, { timeout: 30000, what: 'Maia’s moves at 1900' });
+    await ask(page, 'Please switch Maia off');
+    await page.waitFor(`/maia here: off/.test(document.querySelector('.xterm-rows')?.innerText || '')`, { timeout: 15000, what: 'the coach seeing it off' });
+    await page.waitFor(`!document.querySelector('.engine.maia .switch.on') && !document.querySelector('.engine.maia .maia-move') && !${shapes}.some(x => /,maia(,|$)/.test(x))`, { what: 'Maia off: no moves, no orange arrows' });
+  });
+
   await step('a training game against Stockfish', async () => {
-    await page.click('button', 'Play vs Stockfish');
+    await page.click('button', 'Play a training game');
     await page.waitFor(`document.querySelector('.modal')`, { what: 'the new-game dialog' });
     await page.waitFor(`!document.querySelector('.modal .btn.primary').disabled`, { what: 'levels' });
     await page.click('.modal .btn.primary', 'Start game');
@@ -561,6 +587,29 @@ async function main() {
     await page.click('button', 'Resign');
     await page.waitFor(`document.body.innerText.includes('You lost')`, { what: 'the result' });
     await page.waitFor(`/game end: 0-1 \\+ goal/.test(document.querySelector('.xterm-rows')?.innerText || '')`, { timeout: 20000, what: 'the result at the coach, with its goal' });
+  });
+
+  await step('a training game against Maia: chosen at a rating in the new-game dialog, it replies with a move players of that rating choose; the coach starts one too (start_training_game with opponent "maia"), where Maia moves first', async () => {
+    await page.click('button', 'New game');
+    await page.waitFor(`document.querySelector('.modal')`, { what: 'the new-game dialog' });
+    await page.eval(`(s => { s.value = 'maia'; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })([...document.querySelectorAll(".modal select")].find(s => [...s.options].some(o => o.value === 'maia')))`);
+    await page.waitFor(`!![...document.querySelectorAll(".modal select")].find(s => [...s.options].some(o => o.value === '2600'))`, { what: 'Maia’s ratings in the dialog' });
+    await page.eval(`(s => { s.value = '1300'; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })([...document.querySelectorAll(".modal select")].find(s => [...s.options].some(o => o.value === '2600')))`);
+    await page.waitFor(`/Maia plays the moves players rated 1300 choose/.test(document.querySelector('.modal')?.innerText || '')`, { what: 'the rating chosen' });
+    await page.click('.modal .btn.primary', 'Start game');
+    await page.waitFor(`/vs Maia 1300 · you play white/.test(document.querySelector('.side-col.middle .panel-head')?.innerText || '')`, { what: 'the game against Maia 1300' });
+    await sleep(800);
+    await page.clickSquare('.board-area .cg-wrap', 'e2');
+    await page.clickSquare('.board-area .cg-wrap', 'e4');
+    await page.waitFor(`document.querySelectorAll('.movelist .ml-move:not(.empty)').length >= 2`, { timeout: 20000, what: 'Maia’s reply' });
+    await page.click('button', 'Resign');
+    await page.waitFor(`document.body.innerText.includes('You lost')`, { what: 'the result' });
+    // the coach makes the student play Black against Maia 1500: Maia moves first
+    await ask(page, 'Please play Maia with me');
+    await page.waitFor(`/maia game: ok/.test(document.querySelector('.xterm-rows')?.innerText || '') && /maia game seen: yes/.test(document.querySelector('.xterm-rows')?.innerText || '')`, { timeout: 20000, what: 'the coach starting a game against Maia, and seeing it' });
+    await page.waitFor(`/vs Maia 1500 · you play black/.test(document.querySelector('.side-col.middle .panel-head')?.innerText || '') && document.querySelectorAll('.movelist .ml-move:not(.empty)').length >= 1`, { timeout: 20000, what: 'Maia’s first move as White' });
+    await page.click('button', 'Resign');
+    await page.waitFor(`document.body.innerText.includes('You lost')`, { what: 'the result' });
   });
 
   await step('reports: statistics, then the coach writes the report', async () => {

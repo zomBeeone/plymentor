@@ -14,6 +14,7 @@ import { navigate, parseHash } from './router.js';
 import { stopSpeaking } from './voice.js';
 import { coachSays, coachTurn, coachShowed } from './coachReading.js';
 import { engineSwitches, setEngineSwitch } from './engine.js';
+import { maiaSwitches, setMaiaSwitch, maiaRating, setMaiaRating } from './maia.js';
 import { COACH_PROTOCOL, APP_VERSION } from '../../shared/protocol.js';
 import { CLI_TASKS } from '../../shared/prompts.js';
 import { SCREENS, ENGINE_LABELS, BOOK_TOOLS } from '../../shared/tools.js';
@@ -591,15 +592,16 @@ function screenShown(view, tab, exact) {
 
 function currentScreen() {
   const engines = engineSwitches(); // the student's Stockfish switches
+  const maia = maiaSwitches(); // and Maia's, with the rating it shows
   const top = screens.at(-1)?.current;
-  if (!top) return { view: parseHash().view || 'analysis', context: null, engines };
+  if (!top) return { view: parseHash().view || 'analysis', context: null, engines, maia, maiaRating: maiaRating() };
   let context = null;
   try {
     context = top.getContext?.() || null;
   } catch (e) {
     console.error('coach context failed', e);
   }
-  return { view: typeof top.view === 'function' ? top.view() : top.view, context, engines };
+  return { view: typeof top.view === 'function' ? top.view() : top.view, context, engines, maia, maiaRating: maiaRating() };
 }
 
 /**
@@ -622,7 +624,12 @@ export function onCoachUi(ev) {
   if (ev.action === 'speak') return coachSays(ev, coachBoard);
   if (ev.action === 'exercise_created') setState(s => ({ exercisesDue: (s.exercisesDue || 0) + 1 }));
   if (ev.action === 'report_created') toast(`Your coach added the report “${ev.title}” to the Reports screen.`, 'success', 6000);
-  if (ev.action === 'set_engine') {
+  if (ev.action === 'set_engine' && ev.engine === 'maia') {
+    const rated = ev.rating !== undefined && setMaiaRating(ev.rating);
+    const changed = (Array.isArray(ev.screens) ? ev.screens : []).filter(s => setMaiaSwitch(s, !!ev.on));
+    if (changed.length) toast(`Your coach turned ${ev.on ? `on Maia (${maiaRating()})` : 'off Maia'} on the ${changed.map(s => ENGINE_LABELS[s]).join(' and ')} screen${changed.length > 1 ? 's' : ''}.`);
+    else if (rated) toast(`Your coach set Maia to the moves of players rated ${maiaRating()}.`);
+  } else if (ev.action === 'set_engine') {
     const changed = (Array.isArray(ev.screens) ? ev.screens : []).filter(s => setEngineSwitch(s, !!ev.on));
     if (changed.length) toast(`Your coach turned ${ev.on ? 'on' : 'off'} Stockfish on the ${changed.map(s => ENGINE_LABELS[s]).join(' and ')} screen${changed.length > 1 ? 's' : ''}.`);
   }

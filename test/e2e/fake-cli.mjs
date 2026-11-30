@@ -105,6 +105,29 @@ async function handle(text) {
     say(`create_exercise: ${[a, b].map(r => (r.isError ? 'ERROR' : 'ok')).join(' ')}`);
     return;
   }
+  const maia = /switch maia (on|off)(?: at (\d+))?/i.exec(text);
+  if (maia) {
+    // switches the student's live Maia (at a rating), looks whether it is so, and asks Maia itself about the position
+    const on = maia[1].toLowerCase() === 'on';
+    const r = await call('set_engine', { on, engine: 'maia', ...(maia[2] && { rating: Number(maia[2]) }) });
+    say(`maia set: ${r.isError ? `ERROR ${r.text.slice(0, 60)}` : 'ok'}`);
+    const b = await call('get_board_state', {});
+    say(`maia here: ${/^Live Maia \(what human players choose\) on this screen: (\w+)/m.exec(b.text)?.[1] ?? '?'}`);
+    if (on) {
+      const fen = /^Current position[^:]*: (.+)$/m.exec(b.text)?.[1];
+      const m = await call('maia_moves', { fen, ratings: [Number(maia[2] || 1500)], moves: 3 });
+      say(`maia_moves: ${m.isError ? `ERROR ${m.text.slice(0, 60)}` : /^Players rated \d+/m.exec(m.text)?.[0]}`);
+    }
+    return;
+  }
+  if (/play maia with me/i.test(text)) {
+    // makes the student play Black against Maia at 1500, then looks
+    const r = await call('start_training_game', { opponent: 'maia', rating: 1500, color: 'black', comments: 'off' });
+    say(`maia game: ${r.isError ? `ERROR ${r.text.slice(0, 60)}` : 'ok'}`);
+    const b = await call('get_board_state', {});
+    say(`maia game seen: ${/Training game vs Maia, which plays like people rated 1500; the student plays black/.test(b.text) ? 'yes' : '?'}`);
+    return;
+  }
   const engine = /switch stockfish (on|off)/i.exec(text);
   if (engine) {
     // switches the student's live Stockfish, then looks whether it is so

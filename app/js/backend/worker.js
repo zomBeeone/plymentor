@@ -5,12 +5,14 @@
 //   { type: 'init', userId }                                  -> { type: 'ready', storage } | { type: 'fatal', message }
 //   { type: 'request', id, method, path, body }               -> { type: 'response', id, data } | { type: 'response', id, error, status }
 //   { type: 'live', id, fen, multipv } / { type: 'live-stop' } -> pushes on topic 'live'
+//   { type: 'maia', id, fen, rating } / { type: 'maia-stop' }  -> pushes on topic 'maia' (the live Maia panel)
 //   { type: 'close' }                                         -> closes the database (the window is closing)
-// Pushes to the page: { type: 'push', topic: 'live' | 'jobs' | 'coach-ui', data }
+// Pushes to the page: { type: 'push', topic: 'live' | 'maia' | 'jobs' | 'coach-ui', data }
 import { openDatabase, closeDatabase } from './db.js';
 import { loadSettings } from './settings.js';
 import { loadOpenings } from './chess/openings.js';
 import { live, stopAllEngines } from './engine/pool.js';
+import { maiaLive, stopMaia } from './engine/maia.js';
 import { jobs } from './analysis/batch.js';
 import { handle, setStorageInfo } from './router.js';
 
@@ -32,6 +34,7 @@ async function init({ userId }) {
   setStorageInfo(storage);
   loadSettings();
   live.on('event', e => push('live', e));
+  maiaLive.on('event', e => push('maia', e));
   jobs.on('event', e => push('jobs', e));
   return storage;
 }
@@ -64,9 +67,17 @@ self.onmessage = async e => {
     case 'live-stop':
       live.stop();
       return;
+    case 'maia':
+      await ready?.catch(() => null);
+      maiaLive.analyze({ id: m.id, fen: m.fen, rating: m.rating });
+      return;
+    case 'maia-stop':
+      maiaLive.stop();
+      return;
     case 'close':
       // (a batch analysis that is still running is marked "interrupted" the next time the database opens)
       stopAllEngines();
+      stopMaia();
       try {
         closeDatabase();
       } catch {
