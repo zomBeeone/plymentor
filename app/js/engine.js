@@ -2,6 +2,7 @@
 import { useEffect, useState } from '../vendor/preact.js';
 import { send, subscribe } from './local.js';
 import { stored, store } from './util.js';
+import { state } from './store.js';
 
 // The student's Stockfish switches: the live analysis on the Board, on the Openings screen and on the Book reader's
 // board, each kept across starts. The screens show them; the coach reads them (get_board_state) and turns them
@@ -9,6 +10,9 @@ import { stored, store } from './util.js';
 const SWITCH_KEYS = { board: 'analysis.engine', openings: 'openings.engine', books: 'books.engine' };
 const switches = Object.fromEntries(Object.entries(SWITCH_KEYS).map(([screen, key]) => [screen, stored(key, true)]));
 const switchSubs = new Set();
+const switched = () => {
+  for (const fn of [...switchSubs]) fn();
+};
 
 export const engineSwitches = () => ({ ...switches });
 
@@ -17,11 +21,32 @@ export function setEngineSwitch(screen, on) {
   if (!Object.hasOwn(switches, screen) || switches[screen] === on) return false;
   switches[screen] = on;
   store(SWITCH_KEYS[screen], on);
-  for (const fn of [...switchSubs]) fn();
+  switched();
   return true;
 }
 
-/** The switch of `screen`; the calling component re-renders when it changes (the student's doing or the coach's). */
+// Stockfish's best-move arrow on each screen, apart from its lines (the student's, kept across starts): the lines can
+// show without it, never it without them (its panel's arrow button turns the lines on too). Not chosen yet (null): as
+// Settings' "Best-move arrow" was, which these buttons replaced — on unless it was turned off there.
+const ARROW_KEYS = { board: 'analysis.engineArrows', openings: 'openings.engineArrows', books: 'books.engineArrows' };
+const arrowChoices = Object.fromEntries(Object.entries(ARROW_KEYS).map(([screen, key]) => [screen, stored(key, null)]));
+
+/** Whether the student wants Stockfish's best-move arrow on `screen` (shown while its lines are on). */
+export const engineArrows = screen => arrowChoices[screen] ?? state.settings?.board?.bestArrow !== false;
+
+/** The arrow choice of every screen: { board, openings, books } (what the coach is told with the switches). */
+export const engineArrowChoices = () => Object.fromEntries(Object.keys(ARROW_KEYS).map(s => [s, engineArrows(s)]));
+
+/** The arrow button of Stockfish's panel on `screen`: with its lines off, lines and arrow on; else the arrow on or off. */
+export function toggleEngineArrows(screen) {
+  if (!Object.hasOwn(arrowChoices, screen)) return;
+  const on = !switches[screen] || !engineArrows(screen);
+  arrowChoices[screen] = on;
+  store(ARROW_KEYS[screen], on);
+  if (!setEngineSwitch(screen, true)) switched();
+}
+
+/** The switch of `screen`; the calling component re-renders when it changes (the student's doing or the coach's), or its arrow choice does. */
 export function useEngineSwitch(screen) {
   const [, force] = useState(0);
   useEffect(() => {

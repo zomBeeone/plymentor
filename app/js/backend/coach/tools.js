@@ -586,24 +586,33 @@ const executors = {
     if (maia) {
       const before = ctx.screen?.maia;
       const r = shown ?? ctx.screen?.maiaRating ?? studentRating() ?? 1500;
+      const already = before && screens.every(s => before[s] === on) && (!on || shown === undefined || shown === ctx.screen?.maiaRating);
+      // (where the student turned Maia's arrows off: its moves in the panel without them)
+      const plain = on ? screens.filter(s => ctx.screen?.maiaArrows?.[s] === false) : [];
       const L = [
-        before && screens.every(s => before[s] === on) && (!on || shown === undefined || shown === ctx.screen?.maiaRating)
+        already
           ? `The student's live Maia on ${where} was already ${state}${on ? ` (at ${r})` : ''}.`
           : on
-            ? `Switched on the student's live Maia on ${where}: under Stockfish's lines they see the moves players rated ${r} choose in the position on the board, with their share, and orange arrows on the board for the likeliest.`
+            ? `Switched on the student's live Maia on ${where}: under Stockfish's lines they see the moves players rated ${r} choose in the position on the board, with their share, ${plain.length === screens.length ? 'but no arrows on the board (they turned Maia’s arrows off)' : 'and orange arrows on the board for the likeliest'}.`
             : `Switched off the student's live Maia on ${where}: they no longer see the moves players choose there; your own maia_moves works as always.`,
       ];
       if (shown !== undefined && !on) L.push(`Its rating is ${shown} now, for when it is on again.`);
+      if (plain.length && (already || plain.length < screens.length)) L.push(`The student has turned Maia’s arrows off on the ${plain.map(s => ENGINE_LABELS[s]).join(' and ')} screen${plain.length > 1 ? 's' : ''}: they see its moves in the panel, with no arrows on the board there.`);
       if (on && screens.includes(here) && view === 'play') L.push('It stays hidden while their training game is on the board, and shows when they leave the game.');
       if (on && screens.includes(here) && view === 'drill') L.push('It stays hidden during the repertoire drill they are doing.');
       return L.join(' ');
     }
     const before = ctx.screen?.engines;
+    const already = before && screens.every(s => before[s] === on);
+    // (where the student turned its best-move arrow off: its lines without the arrow)
+    const plain = on ? screens.filter(s => ctx.screen?.engineArrows?.[s] === false) : [];
+    const sees = plain.length === screens.length ? 'they see its evaluation bar and engine lines there, but no best-move arrow (they turned it off)' : 'they see its evaluation bar, engine lines and best-move arrow there';
     const L = [
-      before && screens.every(s => before[s] === on)
+      already
         ? `The student's live Stockfish analysis on ${where} was already ${state}.`
-        : `Switched ${state} the student's live Stockfish analysis on ${where}: ${on ? 'they see its evaluation bar, engine lines and best-move arrow there' : 'they see no evaluation bar, engine lines or best-move arrow there; your own Stockfish tools work as always'}.`,
+        : `Switched ${state} the student's live Stockfish analysis on ${where}: ${on ? sees : 'they see no evaluation bar, engine lines or best-move arrow there; your own Stockfish tools work as always'}.`,
     ];
+    if (plain.length && (already || plain.length < screens.length)) L.push(`The student has turned its best-move arrow off on the ${plain.map(s => ENGINE_LABELS[s]).join(' and ')} screen${plain.length > 1 ? 's' : ''}: they see its lines there, but no arrow on the board.`);
     if (on && screens.includes(here) && view === 'play') L.push('It stays hidden while their training game is on the board, and shows when they leave the game.');
     if (on && screens.includes(here) && view === 'drill') L.push('It stays hidden during the repertoire drill they are doing.');
     return L.join(' ');

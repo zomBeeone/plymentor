@@ -188,6 +188,40 @@ test('the coach turns the student’s Maia on and off, and sets its rating (set_
   for (const bad of [{ on: true, engine: 'lc0' }, { on: true, engine: 'maia', rating: 3000 }]) assert.equal((await t(bad, null)).isError, true, JSON.stringify(bad));
 });
 
+test('the arrow buttons: Maia’s arrows apart from its moves — never the arrows without them —, each screen its own; the coach is told', async () => {
+  const { maiaSwitches, setMaiaSwitch, maiaArrows, maiaArrowChoices, toggleMaiaArrows } = await import('../../app/js/maia.js');
+  const { state: store } = await import('../../app/js/store.js');
+  assert.deepEqual(maiaArrowChoices(), { board: true, openings: true, books: true }, 'not chosen yet: as the old "Best-move arrow" setting');
+  store.settings = { board: { bestArrow: false } };
+  assert.equal(maiaArrows('books'), false);
+  store.settings = null;
+  // Maia off (as at first): the button turns it on with its arrows; on, it turns the arrows off and on
+  assert.equal(maiaSwitches().books, false);
+  toggleMaiaArrows('books');
+  assert.deepEqual([maiaSwitches().books, maiaArrows('books')], [true, true]);
+  toggleMaiaArrows('books');
+  assert.deepEqual([maiaSwitches().books, maiaArrows('books')], [true, false], 'only its moves');
+  setMaiaSwitch('books', false);
+  toggleMaiaArrows('books');
+  assert.deepEqual([maiaSwitches().books, maiaArrows('books')], [true, true], 'the arrows bring its moves');
+  assert.deepEqual(maiaArrowChoices(), { board: true, openings: true, books: true });
+
+  // the coach: the moves without arrows where the student turned them off
+  const plain = { board: false, openings: true, books: true };
+  const screen = (view, maia) => ({ view, context: null, engines: { board: true, openings: false, books: false }, maia, maiaRating: 1500, maiaArrows: plain });
+  assert.match(
+    describeAppState(screen('analysis', { board: true, openings: true, books: false })),
+    /\nLive Maia \(what human players choose\) on this screen: on — under Stockfish's lines the student sees the moves players rated 1500 choose here, but no arrows on the board \(they turned Maia’s arrows off\); on the Openings screen: on, on the Book reader screen: off\.\n/,
+  );
+  assert.match(describeAppState(screen('openings', { board: true, openings: true, books: false })), /on this screen: on — .* choose here, and orange arrows for the likeliest;/, 'another screen’s arrows off');
+  const set = input => executeTool('set_engine', input, { emit: () => {}, screen: screen('analysis', { board: false, openings: false, books: false }) });
+  assert.equal(
+    (await set({ on: true, engine: 'maia' })).content,
+    "Switched on the student's live Maia on the Board screen: under Stockfish's lines they see the moves players rated 1500 choose in the position on the board, with their share, but no arrows on the board (they turned Maia’s arrows off).",
+  );
+  assert.match((await set({ on: true, engine: 'maia', screen: 'both' })).content, /with their share, and orange arrows on the board for the likeliest\. The student has turned Maia’s arrows off on the Board screen: they see its moves in the panel, with no arrows on the board there\.$/);
+});
+
 test('the coach makes the student play against Maia at a rating (start_training_game with opponent "maia")', async () => {
   const ui = [];
   const t = input => executeTool('start_training_game', input, { emit: e => ui.push(e), screen: null });

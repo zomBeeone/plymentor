@@ -447,6 +447,59 @@ test('the coach sees whether the student’s Stockfish is on, and switches it on
   assert.equal(ui.length, n, 'nothing happens on the screen after an error');
 });
 
+test('the arrow buttons: Stockfish’s best-move arrow apart from its lines — never the arrow without them —, each screen its own; the coach is told', async () => {
+  const { engineSwitches, setEngineSwitch, engineArrows, engineArrowChoices, toggleEngineArrows } = await import('../../app/js/engine.js');
+  const { state: store } = await import('../../app/js/store.js');
+  // not chosen yet: as Settings' "Best-move arrow" was (on unless turned off there)
+  assert.deepEqual(engineArrowChoices(), { board: true, openings: true, books: true });
+  store.settings = { board: { bestArrow: false } };
+  assert.deepEqual(engineArrowChoices(), { board: false, openings: false, books: false });
+  store.settings = null;
+  // lines on: the button turns the arrow off and on, the lines staying
+  setEngineSwitch('board', true);
+  toggleEngineArrows('board');
+  assert.deepEqual([engineSwitches().board, engineArrows('board')], [true, false], 'only the lines');
+  toggleEngineArrows('board');
+  assert.deepEqual([engineSwitches().board, engineArrows('board')], [true, true]);
+  // lines off: the button turns both on (whatever was chosen); the switch alone keeps the choice for when it is on again
+  setEngineSwitch('openings', false);
+  toggleEngineArrows('openings');
+  assert.deepEqual([engineSwitches().openings, engineArrows('openings')], [true, true], 'the arrow brings its lines');
+  toggleEngineArrows('openings');
+  setEngineSwitch('openings', false);
+  toggleEngineArrows('openings');
+  assert.deepEqual([engineSwitches().openings, engineArrows('openings')], [true, true], 'from lines without arrow, switched off: both on');
+  toggleEngineArrows('openings');
+  setEngineSwitch('openings', false);
+  setEngineSwitch('openings', true);
+  assert.deepEqual([engineSwitches().openings, engineArrows('openings')], [true, false], 'the switch alone: lines as before, without the arrow');
+  assert.deepEqual(engineArrowChoices(), { board: true, openings: false, books: true }, 'each screen its own');
+  toggleEngineArrows('games');
+  assert.equal(Object.hasOwn(engineArrowChoices(), 'games'), false, 'no such screen');
+
+  // the coach: the lines without the arrow where the student turned it off
+  const t = (name, input, screen) => executeTool(name, input, { emit: () => {}, screen });
+  const at = (view, board, openings, engineArrows) => ({ view, context: { mode: view, ucis: ['e2e4'] }, engines: { board, openings, books: true }, engineArrows });
+  const plain = { board: false, openings: true, books: false };
+  const said = async screen => (await t('get_board_state', {}, screen)).content.split('\n')[1];
+  assert.equal(await said(at('analysis', true, false, plain)), 'Live Stockfish analysis on this screen: on — the student sees its evaluation bar and engine lines, but no best-move arrow (they turned its arrow off); on the Openings screen: off.');
+  assert.equal(await said(at('openings', false, true, plain)), 'Live Stockfish analysis on this screen: on — the student sees its evaluation bar, engine lines and best-move arrow; on the Board screen: off.', 'another screen’s arrow off');
+  assert.match(await said({ ...at('books', true, true, plain), context: { mode: 'book', ucis: ['e2e4'] } }), /^Live Stockfish analysis on the Book reader's board: on — the student sees its evaluation bar and engine lines, but no best-move arrow/);
+  assert.equal(
+    (await t('set_engine', { on: true }, at('analysis', false, false, plain))).content,
+    "Switched on the student's live Stockfish analysis on the Board screen: they see its evaluation bar and engine lines there, but no best-move arrow (they turned it off).",
+  );
+  assert.equal(
+    (await t('set_engine', { on: true, screen: 'both' }, at('reports', false, false, plain))).content,
+    "Switched on the student's live Stockfish analysis on the Board and Openings screens: they see its evaluation bar, engine lines and best-move arrow there. The student has turned its best-move arrow off on the Board screen: they see its lines there, but no arrow on the board.",
+  );
+  assert.equal(
+    (await t('set_engine', { on: true }, at('analysis', true, false, plain))).content,
+    "The student's live Stockfish analysis on the Board screen was already on. The student has turned its best-move arrow off on the Board screen: they see its lines there, but no arrow on the board.",
+  );
+  assert.equal((await t('set_engine', { on: false }, at('analysis', true, false, plain))).content, "Switched off the student's live Stockfish analysis on the Board screen: they see no evaluation bar, engine lines or best-move arrow there; your own Stockfish tools work as always.");
+});
+
 test('the coach reads the repertoire, adds lines and removes them', async () => {
   const ui = [];
   const t = (name, input) => executeTool(name, input, { emit: e => ui.push(e), screen: null });

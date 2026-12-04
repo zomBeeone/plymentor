@@ -48,7 +48,31 @@ export function setMaiaSwitch(screen, on) {
   return true;
 }
 
-/** Maia on `screen`: { on, rating }; the calling component re-renders when either changes (the student's or the coach's doing). */
+// Maia's arrows on each screen, apart from its moves in the panel (the student's, kept across starts): the moves can
+// show without them, never they without the moves (the arrow button turns Maia on too). Not chosen yet (null): as
+// Settings' "Best-move arrow" was, which Maia's arrows followed until these buttons.
+const ARROW_KEYS = { board: 'analysis.maiaArrows', openings: 'openings.maiaArrows', books: 'books.maiaArrows' };
+const arrowChoices = Object.fromEntries(Object.entries(ARROW_KEYS).map(([screen, key]) => [screen, stored(key, null)]));
+
+/** Whether the student wants Maia's arrows on `screen` (shown while Maia is on there). */
+export const maiaArrows = screen => arrowChoices[screen] ?? state.settings?.board?.bestArrow !== false;
+
+/** Maia's arrow choice of every screen: { board, openings, books } (what the coach is told with the switches). */
+export const maiaArrowChoices = () => Object.fromEntries(Object.keys(ARROW_KEYS).map(s => [s, maiaArrows(s)]));
+
+/** The arrow button of Maia's panel on `screen`: with Maia off, Maia and its arrows on; else the arrows on or off. */
+export function toggleMaiaArrows(screen) {
+  if (!Object.hasOwn(arrowChoices, screen)) return;
+  const on = !switches[screen] || !maiaArrows(screen);
+  arrowChoices[screen] = on;
+  store(ARROW_KEYS[screen], on);
+  if (!setMaiaSwitch(screen, true)) changed();
+}
+
+/**
+ * Maia on `screen`: { on, rating, arrows (shown: on and chosen) }; the calling component re-renders when one changes
+ * (the student's or the coach's doing).
+ */
 export function useMaia(screen) {
   const [, force] = useState(0);
   useEffect(() => {
@@ -56,7 +80,7 @@ export function useMaia(screen) {
     subs.add(fn);
     return () => subs.delete(fn);
   }, []);
-  return { on: switches[screen], rating: maiaRating() };
+  return { on: switches[screen], rating: maiaRating(), arrows: switches[screen] && maiaArrows(screen) };
 }
 
 class MaiaLive {

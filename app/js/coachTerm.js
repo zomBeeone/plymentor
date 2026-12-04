@@ -13,8 +13,8 @@ import { setState, state, toast } from './store.js';
 import { navigate, parseHash } from './router.js';
 import { stopSpeaking } from './voice.js';
 import { coachSays, coachTurn, coachShowed } from './coachReading.js';
-import { engineSwitches, setEngineSwitch } from './engine.js';
-import { maiaSwitches, setMaiaSwitch, maiaRating, setMaiaRating } from './maia.js';
+import { engineSwitches, setEngineSwitch, engineArrowChoices } from './engine.js';
+import { maiaSwitches, setMaiaSwitch, maiaRating, setMaiaRating, maiaArrowChoices } from './maia.js';
 import { COACH_PROTOCOL, APP_VERSION } from '../../shared/protocol.js';
 import { CLI_TASKS } from '../../shared/prompts.js';
 import { SCREENS, ENGINE_LABELS, BOOK_TOOLS } from '../../shared/tools.js';
@@ -593,15 +593,17 @@ function screenShown(view, tab, exact) {
 function currentScreen() {
   const engines = engineSwitches(); // the student's Stockfish switches
   const maia = maiaSwitches(); // and Maia's, with the rating it shows
+  // (and whether each shows its arrows on the board with its lines: the student's arrow buttons)
+  const arrows = { engineArrows: engineArrowChoices(), maiaArrows: maiaArrowChoices() };
   const top = screens.at(-1)?.current;
-  if (!top) return { view: parseHash().view || 'analysis', context: null, engines, maia, maiaRating: maiaRating() };
+  if (!top) return { view: parseHash().view || 'analysis', context: null, engines, maia, maiaRating: maiaRating(), ...arrows };
   let context = null;
   try {
     context = top.getContext?.() || null;
   } catch (e) {
     console.error('coach context failed', e);
   }
-  return { view: typeof top.view === 'function' ? top.view() : top.view, context, engines, maia, maiaRating: maiaRating() };
+  return { view: typeof top.view === 'function' ? top.view() : top.view, context, engines, maia, maiaRating: maiaRating(), ...arrows };
 }
 
 /**

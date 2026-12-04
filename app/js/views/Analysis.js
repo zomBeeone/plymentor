@@ -7,13 +7,13 @@ import { BoardCtrl, useCtrl, useBoardKeys, useMedia, useForce } from '../ctrl.js
 import { holdable } from '../hold.js';
 import { useBoardSplits } from '../components/Split.js';
 import { Tree, placeCoachPosition, commentsOf } from '../tree.js';
-import { engine, useLiveEval, engineSwitches, setEngineSwitch, useEngineSwitch } from '../engine.js';
+import { engine, useLiveEval, engineSwitches, setEngineSwitch, useEngineSwitch, engineArrows, toggleEngineArrows } from '../engine.js';
 import { Board, glyphShape } from '../components/Board.js';
 import { EvalBar } from '../components/EvalBar.js';
 import { MoveList, MoveComment } from '../components/MoveList.js';
 import { EnginePanel } from '../components/EnginePanel.js';
 import { MaiaPanel } from '../components/MaiaPanel.js';
-import { useMaia, useMaiaLive, maiaShapes, maiaContext, maiaLiveData, maiaSwitches, setMaiaSwitch, setMaiaRating, MAIA_RATINGS, nearestMaiaRating, profileMaiaRating } from '../maia.js';
+import { useMaia, useMaiaLive, maiaShapes, maiaContext, maiaLiveData, maiaSwitches, setMaiaSwitch, setMaiaRating, toggleMaiaArrows, MAIA_RATINGS, nearestMaiaRating, profileMaiaRating } from '../maia.js';
 import { Explorer } from '../components/Explorer.js';
 import { useCoachHandle } from '../components/coachHandle.js';
 import { CoachPanel } from '../components/CoachPanel.js';
@@ -596,8 +596,9 @@ export function Analysis({ route }) {
   const yourMove = studentToMove(p) && node === p.tip;
   const shapes = [];
   const best = live?.lines?.[0]?.pv?.[0];
-  if (!p && engineOn && best && s.settings?.board?.bestArrow !== false) shapes.push({ orig: best.slice(0, 2), dest: best.slice(2, 4), brush: 'paleBlue' });
-  if (maiaData && s.settings?.board?.bestArrow !== false) shapes.push(...maiaShapes(maiaData));
+  // (each engine's arrows apart from its lines: the student's arrow buttons)
+  if (!p && engineOn && best && engineArrows('board')) shapes.push({ orig: best.slice(0, 2), dest: best.slice(2, 4), brush: 'paleBlue' });
+  if (maiaData && maia.arrows) shapes.push(...maiaShapes(maiaData));
   if (ui.coachShapes && repKey(ui.coachShapes.fen) === repKey(node.fen)) shapes.push(...ui.coachShapes.shapes);
   const said = marksHere(ui.voiceMarks, ctrl.tree, node.fen);
   if (said) shapes.push(...said.shapes);
@@ -659,6 +660,8 @@ export function Analysis({ route }) {
     data=${live}
     enabled=${engineOn}
     onToggle=${toggleEngine}
+    arrows=${engineArrows('board')}
+    onArrows=${() => toggleEngineArrows('board')}
     multipv=${ui.multipv}
     onMultipv=${n => {
       ui.multipv = n;
@@ -672,6 +675,8 @@ export function Analysis({ route }) {
     data=${maiaData}
     enabled=${maia.on}
     onToggle=${() => setMaiaSwitch('board', !maiaSwitches().board)}
+    arrows=${maia.arrows}
+    onArrows=${() => toggleMaiaArrows('board')}
     rating=${maia.rating}
     onRating=${setMaiaRating}
     onPlay=${onMove}

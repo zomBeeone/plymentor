@@ -268,6 +268,11 @@ body.resizing-y { cursor: row-resize; }
 .engine.maia .switch.on { background: #d9822b; }
 .maia-name { font-weight: 700; color: #e8a25c; }
 .engine-head .maia-rating { padding: 1px 4px; font-size: 12px; width: auto; flex: none; }
+/* an engine panel's arrow button: its arrows on the board or not, apart from its lines (pressed: shown) */
+.engine-head .btn.arrows { padding: 2px 5px; color: var(--muted); flex: none; }
+.engine-head .btn.arrows svg { display: block; }
+.engine-head .btn.arrows.on { color: #8ab8ec; background: rgb(44 106 176 / 0.22); border-color: #3a5f8c; }
+.engine.maia .engine-head .btn.arrows.on { color: #e8a25c; background: rgb(217 130 43 / 0.18); border-color: #7d5430; }
 .pv.maia-move { align-items: center; }
 .maia-pct { min-width: 34px; text-align: right; font-size: 12px; font-weight: 700; color: #e8a25c; }
 .maia-bar { flex: 0 0 64px; height: 6px; border-radius: 3px; background: #3a3632; overflow: hidden; }

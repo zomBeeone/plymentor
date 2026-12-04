@@ -3,11 +3,12 @@
 import { html } from '../../vendor/preact.js';
 import { cls } from '../util.js';
 import { MAIA_RATINGS } from '../maia.js';
+import { ArrowsButton } from './EnginePanel.js';
 
 const pct = p => (p >= 0.995 ? '99%' : p < 0.01 ? '<1%' : `${Math.round(p * 100)}%`);
 
-/** props: fen, data (from useMaiaLive), enabled, onToggle, rating, onRating(r), onPlay(uci) */
-export function MaiaPanel({ fen, data, enabled, onToggle, rating, onRating, onPlay }) {
+/** props: fen, data (from useMaiaLive), enabled, onToggle, arrows (its arrows shown), onArrows, rating, onRating(r), onPlay(uci) */
+export function MaiaPanel({ fen, data, enabled, onToggle, arrows, onArrows, rating, onRating, onPlay }) {
   const black = String(fen).split(' ')[1] === 'b';
   const number = String(fen).split(' ')[5] || '1';
   const moves = (data?.moves || []).filter((m, i) => i < 5 && (i === 0 || m.p >= 0.02));
@@ -31,6 +32,12 @@ export function MaiaPanel({ fen, data, enabled, onToggle, rating, onRating, onPl
                   ? html`<span title="How the games of players rated ${rating} go on from here">White ${pct(odds[0])} · draw ${pct(odds[1])} · Black ${pct(odds[2])}</span>`
                   : `What players rated ${rating} choose`}
         </div>
+        ${onArrows &&
+        html`<${ArrowsButton}
+          on=${enabled && arrows}
+          title=${!enabled ? 'Maia on, with arrows on the board for its likeliest moves' : arrows ? 'Hide Maia’s arrows (its moves stay)' : 'Show Maia’s likeliest moves as arrows on the board'}
+          onClick=${onArrows}
+        />`}
       </div>
       ${enabled &&
       moves.map(

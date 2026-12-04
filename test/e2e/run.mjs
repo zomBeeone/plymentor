@@ -554,6 +554,43 @@ async function main() {
     await page.waitFor(`!document.querySelector('.engine.maia .switch.on') && !document.querySelector('.engine.maia .maia-move') && !${shapes}.some(x => /,maia(,|$)/.test(x))`, { what: 'Maia off: no moves, no orange arrows' });
   });
 
+  await step('the arrow buttons: Stockfish’s and Maia’s arrows on and off apart from their lines — the lines alone, the arrows back; an arrow button turns its engine on with them', async () => {
+    // (on the Board, Stockfish on, Maia off)
+    const shapes = `[...document.querySelectorAll('.board-area svg.cg-shapes g[cgHash]')].map(g => g.getAttribute('cgHash'))`;
+    const has = brush => `${shapes}.some(x => /,${brush}(,|$)/.test(x))`;
+    const sf = '.side-col.middle .engine:not(.maia)';
+    const maia = '.side-col.middle .engine.maia';
+    const lines = `document.querySelectorAll('${sf} .pv:not(.muted)').length > 0`;
+    await page.waitFor(`${has('paleBlue')} && document.querySelector('${sf} .btn.arrows.on') && ${lines}`, { timeout: 30000, what: 'Stockfish’s lines and its arrow, the button pressed' });
+    // only the lines
+    await page.click(`${sf} .btn.arrows`);
+    await page.waitFor(`!${has('paleBlue')} && !document.querySelector('${sf} .btn.arrows.on') && document.querySelector('${sf} .switch.on')`, { what: 'no arrow, the switch on' });
+    await sleep(1500); // (Stockfish goes on: its lines keep coming, still no arrow)
+    assert(await page.eval(`${lines} && !${has('paleBlue')} && /depth [1-9]/.test(document.querySelector('${sf}').innerText)`), 'the lines without the arrow');
+    await page.click(`${sf} .btn.arrows`);
+    await page.waitFor(`${has('paleBlue')} && document.querySelector('${sf} .btn.arrows.on')`, { timeout: 30000, what: 'the arrow back' });
+    // Stockfish off: no lines, no arrow; its arrow button turns both on
+    await page.click(`${sf} .switch`);
+    await page.waitFor(`!document.querySelector('${sf} .switch.on') && !${has('paleBlue')} && !document.querySelector('${sf} .btn.arrows.on')`, { what: 'Stockfish off' });
+    await page.click(`${sf} .btn.arrows`);
+    await page.waitFor(`document.querySelector('${sf} .switch.on') && ${has('paleBlue')} && ${lines}`, { timeout: 30000, what: 'Stockfish on with its arrow, from the arrow button' });
+    // Maia (off): its arrow button turns it on with its arrows; then its moves without them
+    await page.click(`${maia} .btn.arrows`);
+    await page.waitFor(`document.querySelector('${maia} .switch.on') && document.querySelectorAll('${maia} .maia-move').length > 0 && ${has('maia')}`, { timeout: 30000, what: 'Maia on with its arrows, from the arrow button' });
+    await page.click(`${maia} .btn.arrows`);
+    await page.waitFor(`!${has('maia')} && document.querySelectorAll('${maia} .maia-move').length > 0 && ${has('paleBlue')}`, { what: 'Maia’s moves without its arrows, Stockfish’s arrow still there' });
+    // the choice is the screen's own: the Openings screen still has both arrows; back on the Board, Maia's still off
+    await go(page, '#/openings');
+    await page.waitFor(`document.querySelector('.side-col.middle .engine:not(.maia) .btn.arrows.on')`, { what: 'the Openings screen’s Stockfish arrow on' });
+    await go(page, '#/analysis');
+    await page.waitFor(`document.querySelector('${maia} .switch.on') && !document.querySelector('${maia} .btn.arrows.on') && document.querySelectorAll('${maia} .maia-move').length > 0 && !${has('maia')}`, { timeout: 30000, what: 'Maia’s moves still without arrows on the Board' });
+    // (as before for the steps after: Maia's arrows chosen, Maia off)
+    await page.click(`${maia} .btn.arrows`);
+    await page.waitFor(has('maia'), { timeout: 30000, what: 'Maia’s arrows back' });
+    await page.click(`${maia} .switch`);
+    await page.waitFor(`!document.querySelector('${maia} .switch.on') && !${has('maia')}`, { what: 'Maia off' });
+  });
+
   await step('a training game against Stockfish', async () => {
     await page.click('button', 'Play a training game');
     await page.waitFor(`document.querySelector('.modal')`, { what: 'the new-game dialog' });

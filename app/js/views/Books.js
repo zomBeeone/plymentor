@@ -16,8 +16,8 @@ import { MoveList } from '../components/MoveList.js';
 import { EvalBar } from '../components/EvalBar.js';
 import { EnginePanel } from '../components/EnginePanel.js';
 import { MaiaPanel } from '../components/MaiaPanel.js';
-import { useMaia, useMaiaLive, maiaShapes, maiaSwitches, setMaiaSwitch, setMaiaRating } from '../maia.js';
-import { engine, useLiveEval, engineSwitches, setEngineSwitch, useEngineSwitch } from '../engine.js';
+import { useMaia, useMaiaLive, maiaShapes, maiaSwitches, setMaiaSwitch, setMaiaRating, toggleMaiaArrows } from '../maia.js';
+import { engine, useLiveEval, engineSwitches, setEngineSwitch, useEngineSwitch, engineArrows, toggleEngineArrows } from '../engine.js';
 import { moveSound, backSound } from '../sound.js';
 import { pressKey, release, holdable } from '../hold.js';
 import { readingEngine, warmReading, stopSpeaking } from '../voice.js';
@@ -547,8 +547,8 @@ function Reader({ id }) {
   const best = engineOn && live?.lines?.[0]?.pv?.[0];
   // (what the coach put on this position: its arrows, its caption, the move it waits for)
   const mark = node && coachMark.current && repKey(coachMark.current.fen) === repKey(node.fen) ? coachMark.current : null;
-  const arrows = s.settings?.board?.bestArrow !== false;
-  const shapes = [...(best && arrows ? [{ orig: best.slice(0, 2), dest: best.slice(2, 4), brush: 'paleBlue' }] : []), ...(maiaData && arrows ? maiaShapes(maiaData) : []), ...(mark?.shapes || [])];
+  // (each engine's arrows apart from its lines: the student's arrow buttons)
+  const shapes = [...(best && engineArrows('books') ? [{ orig: best.slice(0, 2), dest: best.slice(2, 4), brush: 'paleBlue' }] : []), ...(maiaData && maia.arrows ? maiaShapes(maiaData) : []), ...(mark?.shapes || [])];
   const noun = book?.format === 'epub' ? 'chapter' : 'page';
   const quick = [
     { label: `Explain this ${noun}`, task: 'bookPage', taskArgs: () => ({ noun, number: at.unit + 1 }) },
@@ -687,6 +687,8 @@ function Reader({ id }) {
                 data=${live}
                 enabled=${engineOn}
                 onToggle=${() => setEngineSwitch('books', !engineSwitches().books)}
+                arrows=${engineArrows('books')}
+                onArrows=${() => toggleEngineArrows('books')}
                 multipv=${multipv}
                 onMultipv=${n => {
                   setMultipv(n);
@@ -698,6 +700,8 @@ function Reader({ id }) {
                 data=${maiaData}
                 enabled=${maia.on}
                 onToggle=${() => setMaiaSwitch('books', !maiaSwitches().books)}
+                arrows=${maia.arrows}
+                onArrows=${() => toggleMaiaArrows('books')}
                 rating=${maia.rating}
                 onRating=${setMaiaRating}
               />
