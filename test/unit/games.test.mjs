@@ -116,6 +116,27 @@ test('queries: player, colour, results from the player’s side, opening, text, 
   assert.equal(listGames({ sort: 'x; DROP TABLE games' }).total > 0, true, 'unknown sort columns fall back');
 });
 
+test('a game’s moves alone, for its moving picture in the Games list: from its first position, each move numbered, its result at the end', async () => {
+  const { previewFrames } = await import('../../app/js/components/GamePreview.js');
+  const g1 = await handle('GET', `/api/games/${stats.ids[0]}/moves`);
+  assert.deepEqual(g1, { id: stats.ids[0], startFen: null, moves: ['e2e4', 'e7e5', 'f1c4', 'b8c6', 'd1h5', 'g8f6', 'h5f7'], sans: ['e4', 'e5', 'Bc4', 'Nc6', 'Qh5', 'Nf6', 'Qxf7#'], result: '1-0' });
+  const f1 = previewFrames(g1);
+  assert.deepEqual(
+    f1.map(f => f.label),
+    ['4 moves', '1. e4', '1... e5', '2. Bc4', '2... Nc6', '3. Qh5', '3... Nf6', '4. Qxf7#'],
+  );
+  assert.deepEqual([f1[0].lastMove, f1[1].lastMove, f1.at(-1).lastMove], [undefined, ['e2', 'e4'], ['h5', 'f7']]);
+  assert.equal(f1.at(-1).fen, 'r1bqkb1r/pppp1Qpp/2n2n2/4p3/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 0 4');
+  assert.deepEqual([f1.at(-1).end, f1.at(-2).end], ['1-0', undefined], 'the result on the last position only');
+  // a game from a position: Black to move at move 50; a draw
+  const f2 = previewFrames({ ...(await handle('GET', `/api/games/${stats.ids[1]}/moves`)), result: '1/2-1/2' });
+  assert.deepEqual(f2.map(f => f.label), ['3 moves', '50... Kd4', '51. Kd2', '51... Ke4', '52. Ke1', '52... Kd4']);
+  assert.equal(f2[0].fen, '8/8/8/4k3/8/8/4P3/4K3 b - - 0 50');
+  assert.equal(f2.at(-1).end, '½-½');
+  assert.equal(previewFrames({ startFen: null, moves: ['e2e4', 'e7e5'], result: '*' }).at(-1).end, '', 'no result yet');
+  await assert.rejects(handle('GET', '/api/games/999999/moves'), e => e.status === 404);
+});
+
 test('the personal explorer counts moves from a position', () => {
   const r = explorer({ fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1' });
   const e4 = r.moves.find(m => m.san === 'e4');

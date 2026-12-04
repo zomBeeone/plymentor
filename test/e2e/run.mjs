@@ -328,6 +328,54 @@ async function main() {
     await page.waitFor(`[...document.querySelectorAll('td.acc')].filter(td => /\\d/.test(td.innerText)).length === 4`, { timeout: 240000, what: 'accuracy of 4 games' });
   });
 
+  await step('games: the mouse resting on a game plays it over beside the cursor — after a moment, a move every 0.3 s, the student’s side at the bottom; it goes with the mouse, is gone when the mouse leaves, and starts from the beginning when it comes back', async () => {
+    await go(page, '#/games');
+    await page.waitFor(`document.querySelectorAll('table.data tbody tr').length === 4`, { what: 'games' });
+    // the student's game as Black (opp2 – student1, 14 half-moves, 7 moves)
+    const row = await page.eval(`(r => r && (b => ({ x: Math.round(b.x + b.width * 0.6), y: Math.round(b.y + b.height / 2) }))(r.getBoundingClientRect()))([...document.querySelectorAll('table.data tbody tr')].find(r => r.innerText.includes('opp2')))`);
+    assert(row, 'the row of opp2 – student1');
+    const preview = `(e => e && e.classList.contains('on') ? { ply: Number(e.dataset.ply), caption: e.querySelector('.gp-caption').textContent, end: e.querySelector('.gp-caption').dataset.end, black: !!e.querySelector('.cg-wrap.orientation-black'), pieces: e.querySelectorAll('cg-board piece').length, box: (b => ({ left: b.left, top: b.top, right: b.right, bottom: b.bottom }))(e.getBoundingClientRect()) } : null)(document.querySelector('.game-preview'))`;
+    const mouse = (x, y) => page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    const away = await page.eval(`(b => ({ x: Math.round(b.x + 10), y: Math.round(b.y + b.height / 2) }))(document.querySelector('.page h1').getBoundingClientRect())`);
+    await mouse(away.x, away.y);
+    const t0 = Date.now();
+    await mouse(row.x, row.y);
+    await sleep(200);
+    assert((await page.eval(preview)) === null, 'not at once: only after the mouse has rested a moment');
+    const first = await page.waitFor(preview, { interval: 50, timeout: 5000, what: 'the game beside the cursor' });
+    assert(Date.now() - t0 >= 450, `shown after ${Date.now() - t0} ms`);
+    assert(first.ply === 0 && first.caption === '7 moves' && first.black && first.pieces === 32, `its first position, Black at the bottom: ${JSON.stringify(first)}`);
+    const near = b => Math.max(b.left - row.x, 0, row.x - b.right) <= 24 && Math.max(b.top - row.y, 0, row.y - b.bottom) <= 24 && !(row.x > b.left && row.x < b.right && row.y > b.top && row.y < b.bottom);
+    assert(near(first.box), `beside the cursor (${row.x}, ${row.y}): ${JSON.stringify(first.box)}`);
+    // the moves go by, one every 0.3 s
+    const seen = [];
+    const t1 = Date.now();
+    while (Date.now() - t1 < 2600) {
+      const p = await page.eval(preview);
+      if (p && seen.at(-1)?.ply !== p.ply) seen.push(p);
+      await sleep(60);
+    }
+    const plies = seen.map(p => p.ply);
+    assert(plies.length >= 6 && plies.every((p, i) => !i || p === plies[i - 1] + 1), `a move at a time: ${plies}`);
+    assert(seen.find(p => p.ply === 1)?.caption === '1. e4' && seen.find(p => p.ply === 2)?.caption === '1... c5', `the moves named: ${JSON.stringify(seen.slice(0, 3).map(p => p.caption))}`);
+    // it goes with the mouse
+    await mouse(row.x + 40, row.y);
+    await page.waitFor(`(p => p && Math.abs(p.box.left - ${first.box.left + 40}) <= 1)(${preview})`, { timeout: 3000, what: 'the picture following the mouse' });
+    // the last position with the result, then it starts again
+    await page.waitFor(`(p => p && p.ply === 14 && p.end === '0-1')(${preview})`, { interval: 50, timeout: 8000, what: 'the last move, with the result' });
+    await page.waitFor(`(p => p && p.ply === 0)(${preview})`, { interval: 50, timeout: 5000, what: 'the game again from its first position' });
+    // the mouse leaves: gone at once; back on the game: from the beginning again, not from where it was
+    await page.waitFor(`(p => p && p.ply >= 3)(${preview})`, { interval: 50, timeout: 5000, what: 'a few moves in' });
+    await mouse(away.x, away.y);
+    await page.waitFor(`${preview} === null`, { interval: 50, timeout: 1000, what: 'the picture gone with the mouse' });
+    await sleep(400);
+    await mouse(row.x, row.y);
+    const again = await page.waitFor(preview, { interval: 30, timeout: 5000, what: 'the game again under the mouse' });
+    assert(again.ply === 0 && again.caption === '7 moves', `from the beginning again: ${JSON.stringify(again)}`);
+    await mouse(away.x, away.y);
+    await page.waitFor(`${preview} === null`, { timeout: 1000, what: 'gone again' });
+  });
+
   await step('the board: live analysis and the judgement of a move played on the board', async () => {
     await go(page, '#/analysis');
     await page.waitFor(`document.querySelector('.cg-wrap')`, { what: 'the board' });

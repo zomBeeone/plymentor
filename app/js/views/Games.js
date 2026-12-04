@@ -4,6 +4,7 @@ import { api, get, post, qs } from '../api.js';
 import { state, setState, toast, useStore } from '../store.js';
 import { cls, stored, store, formatDate, formatDuration, resultFor } from '../util.js';
 import { navigate } from '../router.js';
+import { gamePreview } from '../components/GamePreview.js';
 
 const PAGE = 50;
 
@@ -37,6 +38,13 @@ export function Games() {
     const t = setTimeout(load, 200);
     return () => clearTimeout(t);
   }, [JSON.stringify(filters), page, reloadKey.current]);
+
+  // (the moving picture of the game under the mouse: gone with the screen, and when other games are listed — a row
+  // given another game gets no mouseleave)
+  useEffect(() => () => gamePreview.leave(), []);
+  useEffect(() => {
+    gamePreview.leave();
+  }, [data]);
 
   useEffect(() => {
     const f = () => load();
@@ -167,7 +175,14 @@ export function Games() {
           ${data.games.map(g => {
             const me = myNames.includes(String(g.white).toLowerCase()) ? 'white' : myNames.includes(String(g.black).toLowerCase()) ? 'black' : null;
             const res = me ? resultFor(g.result, me) : null;
-            return html`<tr class=${cls(sel.has(g.id) && 'sel')}>
+            // (resting the mouse on a game plays it over beside the cursor, the student's side at the bottom)
+            return html`<tr
+              class=${cls(sel.has(g.id) && 'sel')}
+              data-game=${g.id}
+              onMouseEnter=${e => gamePreview.enter(g, e, me === 'black' ? 'black' : 'white')}
+              onMouseMove=${e => gamePreview.move(e)}
+              onMouseLeave=${() => gamePreview.leave()}
+            >
               <td><input type="checkbox" checked=${sel.has(g.id)} onChange=${() => toggle(g.id)} /></td>
               <td class="players"><a href=${`#/analysis?game=${g.id}`}>
                 <span style=${me === 'white' ? 'font-weight:700' : ''}>${g.white}</span>${g.white_elo ? html` <small class="muted">${g.white_elo}</small>` : ''} – <span style=${me === 'black' ? 'font-weight:700' : ''}>${g.black}</span>${g.black_elo ? html` <small class="muted">${g.black_elo}</small>` : ''}

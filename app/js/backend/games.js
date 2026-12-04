@@ -311,6 +311,16 @@ export function getGame(id) {
   };
 }
 
+/**
+ * A game's moves alone, for its moving picture in the Games list (components/GamePreview.js): { id, startFen (null: the
+ * initial position), moves (uci), sans, result }, or null.
+ */
+export function gameMoves(id) {
+  const g = get('SELECT id, start_fen, moves, sans, result FROM games WHERE id = ?', Number(id));
+  if (!g) return null;
+  return { id: g.id, startFen: g.start_fen || null, moves: g.moves ? g.moves.split(' ') : [], sans: g.sans ? g.sans.split(' ') : [], result: g.result || '*' };
+}
+
 /** Deletes games (their positions and analyses go with them). Returns { deleted }. */
 export function deleteGames(ids) {
   let deleted = 0;

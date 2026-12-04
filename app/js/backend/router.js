@@ -5,7 +5,7 @@ import { run, get, all, tx, now, json, exportDatabase, restoreDatabase } from '.
 import { getSettings, updateSettings, publicSettings } from './settings.js';
 import { evaluate, evaluateMove, playMove, PLAY_LEVELS, engineInfo, restartEngines } from './engine/pool.js';
 import { maiaPredict, maiaMove, maiaInfo, stopMaia, studentRating } from './engine/maia.js';
-import { PgnImporter, listGames, getGame, collections, players, explorer, myNames, allGameIds, deleteGames } from './games.js';
+import { PgnImporter, listGames, getGame, gameMoves, collections, players, explorer, myNames, allGameIds, deleteGames } from './games.js';
 import { importFromLichess, importFromChessCom, lichessExplorer } from './online.js';
 import { lookup, bookMoves, search as searchOpenings, openingCount } from './chess/openings.js';
 import { posFromFen, keyOf, INITIAL_FEN, ChessError } from './chess/core.js';
@@ -159,6 +159,12 @@ route('GET', '/api/collections', () => collections());
 
 route('GET', '/api/games/:id', ({ params }) => {
   const g = getGame(params.id);
+  if (!g) throw new HttpError(404, 'Game not found');
+  return g;
+});
+/** A game's moves alone (the Games list's moving picture of a game under the cursor). */
+route('GET', '/api/games/:id/moves', ({ params }) => {
+  const g = gameMoves(params.id);
   if (!g) throw new HttpError(404, 'Game not found');
   return g;
 });

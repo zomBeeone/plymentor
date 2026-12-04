@@ -452,6 +452,14 @@ body.resizing-y { cursor: row-resize; }
 .diagram:hover .cap { color: var(--strong); }
 .diagram.bad { width: auto; cursor: default; color: #f0a0a0; font-size: 12px; }
 
+/* a game played over beside the cursor while it rests on the game in the Games list (components/GamePreview.js) */
+.game-preview { position: fixed; left: 0; top: 0; z-index: 800; display: none; padding: 6px 6px 4px; border-radius: 8px; background: var(--panel); border: 1px solid var(--border); box-shadow: 0 10px 34px rgb(0 0 0 / 0.55); pointer-events: none; }
+.game-preview.on { display: block; animation: gp-in 0.14s ease-out; }
+.game-preview .gp-board { width: 208px; height: 208px; }
+.game-preview .gp-caption { height: 18px; margin-top: 4px; font-size: 12px; font-weight: 600; line-height: 18px; color: var(--strong); text-align: center; white-space: nowrap; }
+.game-preview .gp-caption:not([data-end=''])::after { content: ' · ' attr(data-end); color: var(--muted); }
+@keyframes gp-in { from { opacity: 0; } to { opacity: 1; } }
+
 /* ---------- tables (games) ---------- */
 .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
 .table-wrap { background: var(--panel); border-radius: var(--radius); border: 1px solid #2f2c29; overflow: auto; }
