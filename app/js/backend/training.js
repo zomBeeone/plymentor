@@ -442,6 +442,8 @@ export function repertoireStats(color) {
 // How far a repertoire's lines are learned (Openings → Learn; which lines there are: js/learn.js)
 
 const DRILLS_TO_LEARN = 2;
+const LINE = /^[a-h][1-8][a-h][1-8][qrbn]?(?: [a-h][1-8][a-h][1-8][qrbn]?)*$/;
+const validLine = line => typeof line === 'string' && line.length <= 4000 && LINE.test(line);
 
 /** { line (its moves, uci): { shown, drilled, learned } } of a repertoire. */
 export function repertoireProgress(color) {
@@ -456,7 +458,7 @@ export function repertoireProgress(color) {
  */
 export function recordLineProgress(color, line, event) {
   if (color !== 'white' && color !== 'black') throw badRequest('color must be white or black');
-  if (!/^[a-h][1-8][a-h][1-8][qrbn]?(?: [a-h][1-8][a-h][1-8][qrbn]?)*$/.test(line) || line.length > 4000) throw badRequest('Invalid line');
+  if (!validLine(line)) throw badRequest('Invalid line');
   if (event !== 'shown' && event !== 'drilled') throw badRequest('Unknown event');
   return tx(() => {
     run('INSERT OR IGNORE INTO repertoire_lines (color, line) VALUES (?, ?)', color, line);
@@ -466,6 +468,28 @@ export function recordLineProgress(color, line, event) {
     const justLearned = r.learned_at === null && r.shown >= 1 && r.drilled >= DRILLS_TO_LEARN;
     if (justLearned) run('UPDATE repertoire_lines SET learned_at = ? WHERE color = ? AND line = ?', now(), color, line);
     return { shown: r.shown, drilled: r.drilled, learned: justLearned || r.learned_at !== null, justLearned };
+  });
+}
+
+/**
+ * Lines to learn again from the start (Openings → ↺ of a group, or of the whole repertoire): each of `lines` back to
+ * nothing done — a row of its own, not deleted: a line with no row whose moves were all drilled counts as learned
+ * (learn.js learningLines) —, and the drill schedule of the repertoire's `moves` (ids, of `color`) started again, as a
+ * move just added has it. Which lines and moves: learn.js resetOf. Returns how many: { lines, moves }.
+ */
+export function resetLineProgress(color, lines, moves = []) {
+  checkColor(color);
+  if (!Array.isArray(lines) || !Array.isArray(moves) || lines.length > 20000 || moves.length > 50000) throw badRequest('Invalid lines');
+  if (!lines.every(validLine)) throw badRequest('Invalid line');
+  const ids = new Set(moves.map(Number));
+  if (![...ids].every(id => Number.isInteger(id) && id > 0)) throw badRequest('Invalid moves');
+  return tx(() => {
+    const unique = new Set(lines);
+    for (const line of unique) run('INSERT INTO repertoire_lines (color, line) VALUES (?, ?) ON CONFLICT (color, line) DO UPDATE SET shown = 0, drilled = 0, learned_at = NULL', color, line);
+    const t = now();
+    let n = 0;
+    for (const id of ids) n += run('UPDATE repertoire SET interval = 0, ease = 2.5, reps = 0, lapses = 0, due = ? WHERE id = ? AND color = ?', t, id, color).changes;
+    return { lines: unique.size, moves: n };
   });
 }
 

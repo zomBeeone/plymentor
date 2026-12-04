@@ -21,7 +21,7 @@ import { useCoachScreen, coachRequest } from '../coachTerm.js';
 import { marksHere } from '../coachReading.js';
 import { useBoardSplits, Splitter, clamp, px } from '../components/Split.js';
 import { pingSound, moveSound } from '../sound.js';
-import { learningLines, nextStep, movesOfLines, notesOf, DRILLS_TO_LEARN } from '../learn.js';
+import { learningLines, nextStep, movesOfLines, notesOf, resetOf, DRILLS_TO_LEARN } from '../learn.js';
 import { repKey, turnOf, playUci, INITIAL_FEN, tryPos } from '../chess.js';
 import { cls, stored, store } from '../util.js';
 import { clearParams } from '../router.js';
@@ -39,6 +39,7 @@ const os = {
   newGroup: null, // the name typed for a new group (null: none being made)
   renaming: null, // { id, name } of the group being renamed
   deleting: null, // the group whose deletion is being asked
+  resetting: null, // the learning progress whose reset is being asked: { id (a group's, 0: no group, null: all), name, counts, shared }
   side: stored('openings.side', 'repertoire'), // next to the board: the repertoire or the coach
   compactTab: stored('openings.side', 'repertoire'), // a narrow window's one column: coach, repertoire, moves or explorer
   multipv: stored('openings.multipv', 3),
@@ -106,11 +107,28 @@ function linesOfScope(color, id) {
   return memo.get(id);
 }
 
-/** Numbers of some lines: { total, learned, toLearn, due (the learned lines' moves of the student's to drill now) }. */
+/**
+ * Numbers of some lines: { total, learned, toLearn, due (the learned lines' moves of the student's to drill now), begun
+ * (lines learned or on their way: what a reset would undo) }.
+ */
 function lineCounts(lines, color) {
   const learned = lines.filter(l => l.learned);
   const due = movesOfLines(learned).filter(e => turnOf(e.fen) === color && (!e.due || e.due <= Date.now())).length;
-  return { total: lines.length, learned: learned.length, toLearn: lines.length - learned.length, due };
+  const begun = lines.filter(l => l.learned || l.shown || l.drilled).length;
+  return { total: lines.length, learned: learned.length, toLearn: lines.length - learned.length, due, begun };
+}
+
+/**
+ * What resetting the learning progress of a group (its id), of the lines in no group (0) or of the whole repertoire
+ * (null) touches (learn.js resetOf): the whole repertoire's are the lines of every one of them — a group's line that a
+ * longer line of the repertoire goes on from is a line of its own.
+ */
+function resetPlan(color, id) {
+  const groups = os.groups[color] || [];
+  if (id === null) return resetOf([null, 0, ...groups.map(g => g.id)].flatMap(s => linesOfScope(color, s)), [], color);
+  const others = groups.filter(g => g.id !== id).map(g => ({ name: g.name, lines: linesOfScope(color, g.id) }));
+  if (id !== 0) others.push({ name: 'Other lines', lines: linesOfScope(color, 0) });
+  return resetOf(linesOfScope(color, id), others, color);
 }
 
 function byKey(entries) {
@@ -395,6 +413,26 @@ export function Openings({ route }) {
     const k = `${color}:${id}`;
     os.folded = os.folded.includes(k) ? os.folded.filter(x => x !== k) : [...os.folded, k];
     store('openings.groupsFolded', os.folded);
+    rerender();
+  };
+
+  // ---- learning progress: reset (asks first) ----
+  /** Asks whether to reset the learning progress of a group (its id), of the lines in no group (0) or of everything (null). */
+  const askReset = (id, name, counts) => {
+    os.resetting = { id, color, name, counts, shared: resetPlan(color, id).shared, groups: groups.length };
+    rerender();
+  };
+  const resetProgress = async () => {
+    const r = os.resetting;
+    os.resetting = null;
+    try {
+      const plan = resetPlan(r.color, r.id); // (the lines as they are now)
+      await post('/api/repertoire/lines/reset', { color: r.color, lines: plan.lines, moves: plan.moves });
+      await loadRep(r.color);
+      toast(`Progress reset: ${r.name} has every line to learn again.`, 'success');
+    } catch (e) {
+      toast(e.message, 'error');
+    }
     rerender();
   };
 
@@ -756,6 +794,7 @@ export function Openings({ route }) {
     ...(loose.length ? [{ id: 0, name: 'Other lines', entries: loose, ...countsOf(entries.filter(e => !e.groups.length), color), lines: lineCounts(linesOfScope(color, 0), color) }] : []),
   ];
   const all = lineCounts(linesOfScope(color, null), color);
+  const begunAnywhere = all.begun > 0 || folders.some(f => f.lines.begun > 0); // (a group's line may be shorter than the repertoire's)
   const inGroups = inRep ? inRep.groups.map(id => groups.find(g => g.id === id)).filter(Boolean) : [];
   const repertoire = html`<div class="panel grow">
     <div class="panel-head">
@@ -786,6 +825,14 @@ export function Openings({ route }) {
         </button>
         <button class="btn small blue" disabled=${!!d || !all.learned} title=${all.learned ? 'Play your learned lines from memory; each group has its own Drill too' : 'Only learned lines are drilled: learn some first'} onClick=${() => startDrill()}>
           ${groups.length ? 'Drill all' : 'Drill'} (${all.due} due)
+        </button>
+        <button
+          class="btn small reset-progress"
+          disabled=${!!d || !begunAnywhere}
+          title=${begunAnywhere ? `Reset the learning progress of your whole ${color} repertoire${groups.length ? ', every group' : ''}: learn its lines again from the start (asks first)${groups.length ? '; each group has its own ↺ too' : ''}` : 'Nothing learned yet: no progress to reset'}
+          onClick=${() => askReset(null, `your ${color} repertoire`, all)}
+        >
+          ↺
         </button>
       </div>
       <button class="btn small ghost" disabled=${!!d} title="A group (folder) for an opening's lines, e.g. French — drill it on its own" onClick=${newGroup}>＋ Group</button>
@@ -821,6 +868,7 @@ export function Openings({ route }) {
               onPick=${p => (f.id && setTarget(color, f.id), loadLine(p))}
               onLearn=${() => startLearn(f.id)}
               onDrill=${() => startDrill(f.id)}
+              onReset=${() => askReset(f.id, f.name, f.lines)}
               onRename=${f.id ? name => ((os.renaming = name === null ? null : { id: f.id, name }), rerender()) : null}
               onRenamed=${renameGroup}
               onDelete=${f.id ? () => ((os.deleting = f), rerender()) : null}
@@ -916,6 +964,7 @@ export function Openings({ route }) {
       }}
     />`}
     ${os.deleting && html`<${DeleteGroup} group=${os.deleting} onClose=${() => ((os.deleting = null), rerender())} onDelete=${keep => deleteGroup(os.deleting, keep)} />`}
+    ${os.resetting && html`<${ResetProgress} what=${os.resetting} onClose=${() => ((os.resetting = null), rerender())} onReset=${resetProgress} />`}
   </div>`;
 }
 
@@ -1026,7 +1075,7 @@ function AutoFocus({ children }) {
  * A group of the repertoire (or, id 0, the lines in no group): its name, numbers and buttons — its own drill, renaming,
  * deleting —, and unfolded its lines from the initial position.
  */
-function RepFolder({ folder: f, color, open, current, busy, renaming, onToggle, onPick, onLearn, onDrill, onRename, onRenamed, onDelete }) {
+function RepFolder({ folder: f, color, open, current, busy, renaming, onToggle, onPick, onLearn, onDrill, onReset, onRename, onRenamed, onDelete }) {
   const done = e => {
     e.preventDefault();
     onRenamed();
@@ -1045,6 +1094,14 @@ function RepFolder({ folder: f, color, open, current, busy, renaming, onToggle, 
       <div class="btn-group">
         <button class="btn small ghost" disabled=${busy || !f.lines.toLearn} title=${`Learn ${f.id ? `the lines of ${f.name}` : 'the lines in no group'}: you repeat each line's moves, with drills in between`} onClick=${onLearn}>Learn</button>
         <button class="btn small ghost" disabled=${busy || !f.lines.learned} title=${f.lines.learned ? `Drill the learned lines of ${f.id ? f.name : 'no group'}` : 'Only learned lines are drilled: learn some first'} onClick=${onDrill}>Drill</button>
+        <button
+          class="btn small ghost reset-progress"
+          disabled=${busy || !f.lines.begun}
+          title=${f.lines.begun ? `Reset the learning progress of ${f.id ? f.name : 'the lines in no group'}: learn its lines again from the start (asks first)` : 'Nothing learned yet: no progress to reset'}
+          onClick=${onReset}
+        >
+          ↺
+        </button>
       </div>
       ${onRename && renaming === null && html`<button class="btn small ghost tool" title="Rename the group" onClick=${() => onRename(f.name)}>✎</button>`}
       ${onDelete && html`<button class="btn small ghost tool" title="Delete the group" onClick=${onDelete}>✕</button>`}
@@ -1065,6 +1122,30 @@ function DeleteGroup({ group: g, onClose, onDelete }) {
       <button class="btn ghost" onClick=${onClose}>Cancel</button>
       <button class="btn" onClick=${() => onDelete(true)}>Keep its lines</button>
       <button class="btn danger" onClick=${() => onDelete(false)}>Delete it and its lines</button>
+    </div>
+  </div></div>`;
+}
+
+/**
+ * Asks before the learning progress of a group (or of the lines in no group, or of the whole repertoire) is reset: what
+ * goes, and — for a group — that the others keep theirs, except a line one of them has too (the same line).
+ */
+function ResetProgress({ what: r, onClose, onReset }) {
+  const c = r.counts;
+  const them = c.total === 1 ? 'it' : 'them';
+  const lines = `${c.total} line${c.total === 1 ? '' : 's'}`;
+  return html`<div class="modal-backdrop" onClick=${onClose}><div class="modal reset-confirm" onClick=${e => e.stopPropagation()}>
+    <h2>Reset the learning progress of ${r.name}?</h2>
+    <p>
+      ${c.learned ? `${c.learned} of its ${lines} ${c.learned === 1 ? 'is' : 'are'} learned` : `None of its ${lines} is learned yet`}${r.id === null && r.groups ? ', counting all its groups' : ''}.
+      After the reset every line is new again: Learn gives ${them} from the start, Drill takes ${them} once learned again, and the drill
+      schedule of ${c.total === 1 ? 'its' : 'their'} moves starts over. This cannot be undone.
+    </p>
+    ${r.id !== null &&
+    html`<p class="muted">${r.shared.length ? `Your other groups keep their progress, except the lines they have too: those are reset in ${r.shared.join(', ')} as well.` : 'Your other groups keep their progress.'}</p>`}
+    <div class="actions">
+      <button class="btn ghost" onClick=${onClose}>Cancel</button>
+      <button class="btn danger" onClick=${onReset}>Reset progress</button>
     </div>
   </div></div>`;
 }

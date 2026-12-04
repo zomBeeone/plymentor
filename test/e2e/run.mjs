@@ -777,6 +777,30 @@ async function main() {
     await page.clickSquare('.board-area .cg-wrap', 'e6', 'black');
     await page.waitFor(`/French Defence · ✓ 1 · ✗ 1/.test(document.querySelector('.board-controls')?.innerText || '')`, { what: 'the drill’s count' });
     await page.click('button', 'Stop drill');
+    // the group's learning progress reset, after asking: cancelled first, then done — the other group untouched
+    const resetOf = name => `${folder(name)}.querySelector('.rep-group-head .reset-progress')`;
+    await page.waitFor(`!document.querySelector('.feedback') && !${resetOf('French Defence')}.disabled && ${resetOf('Sicilian')}.disabled`, { what: 'the French Defence’s ↺ (the Sicilian has nothing to reset)' });
+    await page.eval(`${resetOf('French Defence')}.click()`);
+    await page.waitFor(`/Reset the learning progress of French Defence\\?/.test(document.querySelector('.modal h2')?.innerText || '')`, { what: 'the question' });
+    const asked = await page.eval(`document.querySelector('.modal').innerText`);
+    assert(/2 of its 2 lines are learned/.test(asked) && /Your other groups keep their progress\./.test(asked), `the question: ${asked}`);
+    await page.click('.modal button', 'Cancel');
+    await page.waitFor(`!document.querySelector('.modal')`, { what: 'the question gone' });
+    assert(/2\/2 learned/.test(await page.eval(`${folder('French Defence')}.querySelector('.rep-group-count').innerText`)), 'nothing reset when cancelled');
+    await page.eval(`${resetOf('French Defence')}.click()`);
+    await page.waitFor(`document.querySelector('.modal')`, { what: 'the question again' });
+    await page.click('.modal button', 'Reset progress');
+    await page.waitFor(
+      `!document.querySelector('.modal') && /0\\/2 learned/.test(${folder('French Defence')}.querySelector('.rep-group-count').innerText) && !${buttonOf('French Defence', 'Learn')}.disabled && ${buttonOf('French Defence', 'Drill')}.disabled && ${resetOf('French Defence')}.disabled`,
+      { what: 'the French Defence to learn again: Learn on, Drill off' },
+    );
+    await page.waitFor(`/Progress reset: French Defence has every line to learn again/.test(document.querySelector('.toasts')?.innerText || '')`, { what: 'the toast' });
+    assert(/0\/1 learned/.test(await page.eval(`${folder('Sicilian')}.querySelector('.rep-group-count').innerText`)), 'the Sicilian as it was');
+    // a Learn gives its lines from the start again
+    await page.eval(`${buttonOf('French Defence', 'Learn')}.click()`);
+    await page.waitFor(`/Your move: e6/.test(document.querySelector('.feedback')?.innerText || '')`, { timeout: 8000, what: 'the first line given again' });
+    await page.click('button', 'Stop learning');
+    await page.waitFor(`!document.querySelector('.feedback')`, { what: 'the Learn stopped' });
     // a group deleted with its lines: 1. e4 stays, French Defence has it too
     await page.eval(`${folder('Sicilian')}.querySelector('button[title="Delete the group"]').click()`);
     await page.waitFor(`/Delete the group Sicilian\\?/.test(document.querySelector('.modal h2')?.innerText || '')`, { what: 'the delete dialog' });

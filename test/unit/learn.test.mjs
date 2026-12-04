@@ -1,7 +1,7 @@
 // Learning a repertoire's lines: the lines, how far each is, what comes next, and what the database keeps of it.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { linesOf, learningLines, movesOfLines, nextStep, notesOf, DRILLS_TO_LEARN } from '../../app/js/learn.js';
+import { linesOf, learningLines, movesOfLines, nextStep, notesOf, resetOf, DRILLS_TO_LEARN } from '../../app/js/learn.js';
 import { repKey, playUci, INITIAL_FEN } from '../../app/js/chess.js';
 import { openBackend, closeBackend } from './setup.mjs';
 import { recordLineProgress as record, repertoireProgress as progress } from '../../app/js/backend/training.js';
@@ -162,6 +162,62 @@ test('the database: gone through once and drilled right twice, a line is learned
   // the window reads it with the repertoire, and writes it through its route
   assert.deepEqual((await handle('GET', '/api/repertoire?color=black')).progress[FRENCH], { shown: 1, drilled: 2, learned: true });
   assert.equal((await handle('POST', '/api/repertoire/lines', { color: 'black', line: CARO, event: 'shown' })).shown, 1);
+});
+
+test('what learning a group again touches: its lines; the drill schedule of its own moves, not of those another group’s lines share', () => {
+  const entries = entriesOf('e2e4 e7e6 d2d4', 'e2e4 c7c6 d2d4');
+  /** The repertoire's moves along a line (uci from the initial position). */
+  const along = line => {
+    let fen = INITIAL_FEN;
+    return line.split(' ').map(uci => {
+      const e = entries.find(x => x.key === repKey(fen) && x.uci === uci);
+      fen = playUci(fen, uci).fen;
+      return e;
+    });
+  };
+  const id = (line, i) => along(line)[i].id;
+  const french = learningLines(along('e2e4 e7e6 d2d4'), {}, 'white');
+  const caro = learningLines(along('e2e4 c7c6 d2d4'), {}, 'white');
+  // the French again: its line; of White's moves 2. d4 (after 1...e6) — 1. e4 is the Caro-Kann's too: it keeps its schedule
+  assert.deepEqual(resetOf(french, [{ name: 'Caro-Kann', lines: caro }], 'white'), { lines: ['e2e4 e7e6 d2d4'], moves: [id('e2e4 e7e6 d2d4', 2)], shared: [] });
+  assert.deepEqual(resetOf(french, [], 'white').moves, [id('e2e4 e7e6 d2d4', 0), id('e2e4 e7e6 d2d4', 2)], 'alone: all its moves');
+  assert.deepEqual(resetOf(french, [], 'black').moves, [id('e2e4 e7e6 d2d4', 1)], 'only the student’s moves (of the colour)');
+  // a group with the same line: the line is reset there too (one line), its moves are that group's as well
+  assert.deepEqual(resetOf(french, [{ name: 'Caro-Kann', lines: caro }, { name: 'Main lines', lines: french }], 'white'), { lines: ['e2e4 e7e6 d2d4'], moves: [], shared: ['Main lines'] });
+  assert.deepEqual(resetOf([], [{ name: 'Caro-Kann', lines: caro }], 'white'), { lines: [], moves: [], shared: [] });
+});
+
+test('the database: lines learned again from the start — even ones counted learned for moves drilled before Learn —, the moves given due again', async () => {
+  const A = 'c2c4 e7e5';
+  const B = 'c2c4 c7c5';
+  for (const moves of [['c4', 'e5'], ['c4', 'c5']]) await handle('POST', '/api/repertoire/add', { color: 'black', moves });
+  const entries = async () => (await handle('GET', '/api/repertoire?color=black')).entries;
+  const lines = async () => Object.fromEntries(learningLines(await entries(), progress('black'), 'black').map(l => [l.id, [l.shown, l.drilled, l.learned]]));
+  const [e5, c5] = ['e7e5', 'c7c5'].map(async uci => (await entries()).find(e => e.uci === uci).id);
+  const ids = { e5: await e5, c5: await c5 };
+  for (const id of Object.values(ids)) await handle('POST', '/api/repertoire/review', { id, grade: 2 }); // (answered right in a Drill)
+  // A learned in Learn; B with no progress of its own, its move drilled: learned too (as before Learn existed)
+  for (const event of ['shown', 'drilled', 'drilled']) record('black', A, event);
+  assert.deepEqual(await lines(), { [A]: [1, 2, true], [B]: [1, 0, true] });
+
+  // both again from the start; only 1...e5's drill schedule with them (as if 1...c5 were another group's too)
+  const before = Date.now();
+  assert.deepEqual(await handle('POST', '/api/repertoire/lines/reset', { color: 'black', lines: [A, B, A], moves: [ids.e5] }), { lines: 2, moves: 1 });
+  assert.deepEqual(progress('black')[A], { shown: 0, drilled: 0, learned: false });
+  assert.deepEqual(progress('black')[B], { shown: 0, drilled: 0, learned: false }, 'a row of its own: its drilled move does not make it learned');
+  assert.deepEqual(await lines(), { [A]: [0, 0, false], [B]: [0, 0, false] });
+  const now = Object.fromEntries((await entries()).filter(e => Object.values(ids).includes(e.id)).map(e => [e.uci, e]));
+  assert.deepEqual([now.e7e5.reps, now.e7e5.interval, now.e7e5.ease, now.e7e5.lapses], [0, 0, 2.5, 0], '1...e5 as a move just added');
+  assert.ok(now.e7e5.due >= before && now.e7e5.due <= Date.now(), '1...e5 due now');
+  assert.ok(now.c7c5.reps === 1 && now.c7c5.due > Date.now() + 3_600_000, '1...c5 keeps its schedule');
+  // learned again the same way as at first
+  for (const event of ['shown', 'drilled']) record('black', A, event);
+  assert.deepEqual(record('black', A, 'drilled'), { shown: 1, drilled: 2, learned: true, justLearned: true });
+  // another colour's moves stay as they are; the input is checked
+  assert.deepEqual(await handle('POST', '/api/repertoire/lines/reset', { color: 'white', lines: [], moves: [ids.c5] }), { lines: 0, moves: 0 });
+  assert.equal((await entries()).find(e => e.id === ids.c5).reps, 1);
+  for (const bad of [{ color: 'red', lines: [A] }, { color: 'black', lines: ['DROP TABLE'] }, { color: 'black', lines: A }, { color: 'black', lines: [A], moves: ['x'] }, { color: 'black', lines: [A], moves: [-1] }])
+    await assert.rejects(handle('POST', '/api/repertoire/lines/reset', bad), e => e.status === 400, JSON.stringify(bad));
 });
 
 test('a move’s notes where the student reads them: a group’s own, the lines in no group’s, or anywhere', () => {

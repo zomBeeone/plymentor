@@ -23,6 +23,7 @@ import {
   reviewRepertoireMove,
   repertoireProgress,
   recordLineProgress,
+  resetLineProgress,
   repertoireStats,
   repertoireGroups,
   findRepertoireGroup,
@@ -269,6 +270,14 @@ route('GET', '/api/repertoire', ({ query }) => {
 route('POST', '/api/repertoire/lines', ({ body }) => {
   const { color, line, event } = obj(body);
   return recordLineProgress(color, String(line || ''), event);
+});
+/**
+ * Lines to learn again from the start (a group's ↺): body { color, lines (their ids: moves, uci), moves (the
+ * repertoire's ids whose drill schedule starts again) } — learn.js resetOf chooses them.
+ */
+route('POST', '/api/repertoire/lines/reset', ({ body }) => {
+  const { color, lines, moves } = obj(body);
+  return resetLineProgress(color, lines, moves ?? []);
 });
 route('POST', '/api/repertoire/add', ({ body }) => {
   const { color, moves, fen, uci, comment, group } = obj(body);

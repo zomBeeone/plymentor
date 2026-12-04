@@ -53,6 +53,25 @@ export function learningLines(entries, progress, color) {
 export const movesOfLines = lines => [...new Map(lines.flatMap(l => l.moves).map(e => [e.id, e])).values()];
 
 /**
+ * What learning some lines again from the start touches (Openings → ↺ of a group, of the lines in no group, or of the
+ * whole repertoire): { lines: their ids, set back to nothing done; moves: the ids of the student's moves (of `color`)
+ * in them whose drill schedule starts again — not those a line of `others` has: a move another group's lines share
+ * keeps its schedule for them; shared: the names of the others with one of these lines themselves (a line is the same
+ * line in every group, so it is reset there too) }. others: [{ name, lines }], the other groups' learning lines.
+ */
+export function resetOf(lines, others, color) {
+  const ids = new Set(lines.map(l => l.id));
+  const elsewhere = new Set(others.flatMap(o => o.lines.flatMap(l => l.moves.map(e => e.id))));
+  return {
+    lines: [...ids],
+    moves: movesOfLines(lines)
+      .filter(e => turnOf(e.fen) === color && !elsewhere.has(e.id))
+      .map(e => e.id),
+    shared: others.filter(o => o.lines.some(l => ids.has(l.id))).map(o => o.name),
+  };
+}
+
+/**
  * A repertoire move's notes as the student reads them in `scope`. A note belongs to the group whose lines it is in
  * (e.notes: { group id: note }; e.comment: its note outside the groups), so in a group (its id) they are the group's
  * own; in the lines in no group (0), its note outside the groups; anywhere (null: a Learn or Drill of the whole
