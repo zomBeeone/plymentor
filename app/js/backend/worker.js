@@ -2,7 +2,8 @@
 // private file system), the Stockfish engines, game analysis, statistics, training and the coach's tools.
 //
 // Messages from the page:
-//   { type: 'init', userId }                                  -> { type: 'ready', storage } | { type: 'fatal', message }
+//   { type: 'init', userId, engines }                         -> { type: 'ready', storage } | { type: 'fatal', message }
+//     (engines: the port to Stockfish, the program the main process runs — engine/native.js —, or null)
 //   { type: 'request', id, method, path, body }               -> { type: 'response', id, data } | { type: 'response', id, error, status }
 //   { type: 'live', id, fen, multipv } / { type: 'live-stop' } -> pushes on topic 'live'
 //   { type: 'maia', id, fen, rating } / { type: 'maia-stop' }  -> pushes on topic 'maia' (the live Maia panel)
@@ -12,6 +13,7 @@ import { openDatabase, closeDatabase } from './db.js';
 import { loadSettings } from './settings.js';
 import { loadOpenings } from './chess/openings.js';
 import { live, stopAllEngines } from './engine/pool.js';
+import { connectNative } from './engine/native.js';
 import { maiaLive, stopMaia } from './engine/maia.js';
 import { jobs } from './analysis/batch.js';
 import { handle, setStorageInfo } from './router.js';
@@ -21,7 +23,8 @@ const push = (topic, data) => post({ type: 'push', topic, data });
 
 let ready = null;
 
-async function init({ userId }) {
+async function init({ userId, engines }) {
+  if (engines) connectNative(engines);
   const texts = await Promise.all(
     ['a', 'b', 'c', 'd', 'e'].map(async f => {
       const res = await fetch(`/data/openings/${f}.tsv`);

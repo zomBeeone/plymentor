@@ -10,6 +10,7 @@ import { browserVoices, installNaturalVoice, langOf, sayTest, setVoiceEnabled, s
 import { APP_VERSION } from '../../../shared/protocol.js';
 import { gigabase, useGigabase, GigabaseJob, addGigabase, reindexGigabase } from '../gigabase.js';
 import { UpdateSettings } from '../update.js';
+import { engineDescription } from '../engine.js';
 
 const SOURCE_URL = typeof __SOURCE_URL__ === 'string' ? __SOURCE_URL__ : '';
 const desktop = () => window.plymentor;
@@ -430,7 +431,7 @@ export function Settings() {
     <div class="card">
       <h2>Engine (Stockfish)</h2>
       <div class="muted" style="margin-bottom:10px">${eng?.ok
-        ? html`<span class="badge green">${eng.name}</span> ${eng.threaded ? 'multi-threaded' : 'single-threaded'}, on this computer`
+        ? html`<span class="badge green">${eng.name}</span> ${engineDescription(eng)}`
         : html`<span class="badge red">Not running</span> ${eng?.error || ''}`}</div>
       <div class="settings-grid">
         <${TextField} label="Live analysis threads" type="number" value=${e.liveThreads} onSave=${v => save({ engine: { liveThreads: v } })} />

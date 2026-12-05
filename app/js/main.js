@@ -8,6 +8,7 @@ import { applyBoardTheme } from './board-theme.js';
 import { useRoute } from './router.js';
 import { cls } from './util.js';
 import { initCoach, onCoachUi } from './coachTerm.js';
+import { engineDescription } from './engine.js';
 import { initVoice } from './voice.js';
 import { UpdateBanner } from './update.js';
 import { Analysis } from './views/Analysis.js';
@@ -50,7 +51,7 @@ function App() {
         ${running.map(
           j => html`<a class="pill busy link" href="#/games" title="Batch analysis in progress">Analysing ${j.progress?.gamesDone ?? 0}/${j.progress?.gamesTotal ?? '?'} games</a>`,
         )}
-        <span class=${cls('pill', s.status?.engine?.ok ? 'ok' : 'warn')} title=${s.status?.engine?.ok ? `Stockfish runs on this computer${s.status.engine.threaded ? ' (multi-threaded)' : ' (single thread)'}` : s.status?.engine?.error || 'Starting Stockfish…'}>
+        <span class=${cls('pill', s.status?.engine?.ok ? 'ok' : 'warn')} title=${s.status?.engine?.ok ? `${s.status.engine.name}: ${engineDescription(s.status.engine)}` : s.status?.engine?.error || 'Starting Stockfish…'}>
           ${s.status?.engine?.ok ? s.status.engine.name : s.status ? 'Engine error' : 'Engine…'}
         </span>
         <${CoachPill} s=${s} />

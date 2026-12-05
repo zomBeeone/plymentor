@@ -1,9 +1,11 @@
 // Engine roles: live (board analysis), agent (coach tools + move judgement — with helpers beside it, agent-2…, when
 // several are asked for at once), batch workers, play (sparring).
-// Each role is its own Stockfish (WebAssembly, in a Web Worker): multi-threaded when the page is cross-origin
-// isolated (SharedArrayBuffer available), single-threaded otherwise.
+// Each role is its own Stockfish: the program — the official Stockfish 19 with its full network — in a process the main
+// process runs (native.js); without it, or when it cannot start, Stockfish WebAssembly ("lite" network) in a Web Worker:
+// multi-threaded when the page is cross-origin isolated (SharedArrayBuffer available), single-threaded otherwise.
 import { Emitter } from '../emitter.js';
-import { UciEngine, workerTransport } from './uci.js';
+import { UciEngine, workerTransport, fallbackTransport } from './uci.js';
+import { nativeAvailable, nativeFailed, nativeFailure, nativeTransport } from './native.js';
 import { getSettings, cpuThreads } from '../settings.js';
 import { run, get } from '../db.js';
 import { posFromFen, fenOf, keyOf, moveFromUci, uciOf, ucisToSans, formatLine, outcomeText } from '../chess/core.js';
@@ -15,9 +17,10 @@ export const ENGINE_FILES = {
   single: '/engine/stockfish-19-lite-single.js',
 };
 const threadedAvailable = () => typeof self !== 'undefined' && !!self.crossOriginIsolated && typeof SharedArrayBuffer === 'function';
+const wasmTransport = () => workerTransport(threadedAvailable() ? ENGINE_FILES.threaded : ENGINE_FILES.single);
 
 // How engines are created; tests replace it with a native Stockfish process.
-let engineFactory = () => workerTransport(threadedAvailable() ? ENGINE_FILES.threaded : ENGINE_FILES.single);
+let engineFactory = () => (nativeAvailable() ? fallbackTransport(nativeTransport(), wasmTransport(), nativeFailed) : wasmTransport());
 export function setEngineFactory(factory) {
   engineFactory = factory;
 }
@@ -81,12 +84,17 @@ export function restartEngines() {
   live.restart();
 }
 
+/**
+ * The engine, as the agent's runs: its name, native (the program) or WebAssembly, threads — and, when the program could
+ * not start, why (nativeError).
+ */
 export async function engineInfo() {
   try {
     const e = await getEngine('agent');
-    return { ok: true, name: e.idName || 'Stockfish', threaded: threadedAvailable(), maxThreads: e.optionInfo.Threads?.max ?? null };
+    const native = e.transport?.kind === 'native';
+    return { ok: true, name: e.idName || 'Stockfish', native, threaded: native || threadedAvailable(), maxThreads: e.optionInfo.Threads?.max ?? null, nativeError: native ? null : nativeFailure() };
   } catch (err) {
-    return { ok: false, error: err.message, threaded: threadedAvailable() };
+    return { ok: false, error: err.message, threaded: threadedAvailable(), nativeError: nativeFailure() };
   }
 }
 

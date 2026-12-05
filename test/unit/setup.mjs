@@ -1,6 +1,7 @@
 // Runs the in-browser backend in Node for tests: the same SQLite build (in memory), the opening book from data/,
-// native Stockfish as the engine (the browser uses Stockfish WebAssembly; the UCI protocol is the same), and Maia with
-// the window's own runtime (onnxruntime-web's WebAssembly, in Node) on the model the build downloaded.
+// native Stockfish as the engine — the program the app ships, which the build downloaded (in the app, the main process
+// runs it for the backend; the UCI protocol is the same) —, and Maia with the window's own runtime (onnxruntime-web's
+// WebAssembly, in Node) on the model the build downloaded.
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,11 +13,13 @@ import { loadOpenings } from '../../app/js/backend/chess/openings.js';
 import { setEngineFactory, stopAllEngines } from '../../app/js/backend/engine/pool.js';
 import { setMaiaRunner, stopMaia } from '../../app/js/backend/engine/maia.js';
 import { maiaModelPath } from '../../scripts/maia-model.mjs';
+import { stockfishNativeDir } from '../../scripts/stockfish-native.mjs';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 function findStockfish() {
   if (process.env.STOCKFISH_PATH && existsSync(process.env.STOCKFISH_PATH)) return process.env.STOCKFISH_PATH;
+  if (existsSync(join(stockfishNativeDir, 'stockfish.exe'))) return join(stockfishNativeDir, 'stockfish.exe'); // the app's
   const dir = join(process.env.LOCALAPPDATA || '', 'ChessCoach', 'engine'); // the native Stockfish of Chess Coach 1.x
   const walk = d => {
     if (!existsSync(d)) return null;

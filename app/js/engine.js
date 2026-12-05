@@ -16,6 +16,13 @@ const switched = () => {
 
 export const engineSwitches = () => ({ ...switches });
 
+/** What runs as Stockfish (the status's `engine`), in words: the top bar's tooltip and Settings' engine card. */
+export function engineDescription(e) {
+  if (e.native) return 'the official Stockfish program with its full neural network, multi-threaded, on this computer';
+  const how = `the lighter WebAssembly build, ${e.threaded ? 'multi-threaded' : 'single-threaded'}, on this computer`;
+  return e.nativeError ? `${how} — the full Stockfish program could not start (${e.nativeError})` : how;
+}
+
 /** Turns the switch of `screen` (board, openings or books); returns whether it changed. */
 export function setEngineSwitch(screen, on) {
   if (!Object.hasOwn(switches, screen) || switches[screen] === on) return false;

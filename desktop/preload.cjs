@@ -7,6 +7,10 @@ const { contextBridge, ipcRenderer } = require('electron');
 ipcRenderer.on('coach-port', event => {
   window.postMessage({ plymentor: 'coach-port' }, window.location.origin, event.ports);
 });
+// (and the port to Stockfish, the program — none when the app does not have it)
+ipcRenderer.on('engine-port', (event, info) => {
+  window.postMessage({ plymentor: 'engine-port', available: !!info?.available }, window.location.origin, event.ports);
+});
 
 let onClosing = null;
 ipcRenderer.on('app-closing', async () => {
@@ -21,6 +25,11 @@ ipcRenderer.on('app-closing', async () => {
 contextBridge.exposeInMainWorld('plymentor', {
   /** Asks for a message port to the coach host; it arrives as a window 'message' event { plymentor: 'coach-port' }. */
   connectCoach: () => ipcRenderer.send('coach-connect'),
+  /**
+   * Asks for a message port to Stockfish, the program the main process runs, for the backend's engines; it arrives as a
+   * window 'message' event { plymentor: 'engine-port', available } (with the port when available).
+   */
+  connectEngines: () => ipcRenderer.send('engine-connect'),
   /** fn runs (and may return a promise) when the window is about to close. */
   onClosing: fn => {
     onClosing = typeof fn === 'function' ? fn : null;

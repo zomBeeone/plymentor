@@ -90,6 +90,7 @@
     "asarUnpack": [
       "node_modules/node-pty/**",
       "build/desktop/mcp.cjs",
+      "build/desktop/stockfish/**",
       "build/app/voice/**",
       "build/app/engine/**",
       "build/app/js/sqlite3.wasm",

@@ -81,6 +81,12 @@ async function launch(more = {}) {
   return a;
 }
 
+/** The running processes of the Stockfish program the app ships (in build/ or in the packaged app), by their path. */
+function stockfishProcesses() {
+  const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Get-CimInstance Win32_Process -Filter "Name='stockfish.exe'" | ForEach-Object { $_.ExecutablePath }`], { encoding: 'utf8' });
+  return out.split(/\r?\n/).filter(p => /[\\/]build[\\/]desktop[\\/]stockfish[\\/]stockfish\.exe$/i.test(p));
+}
+
 const appReady = page => page.waitFor(`document.querySelector('.topbar .nav') ? true : false`, { timeout: 60000, what: 'the app' });
 const go = (page, hash) => page.eval(`(location.hash = ${JSON.stringify(hash)}, true)`);
 const text = (page, sel) => page.eval(`[...document.querySelectorAll(${JSON.stringify(sel)})].map(e => e.innerText).join('\\n')`);
@@ -249,14 +255,18 @@ async function main() {
   app = await launch();
   let page = app.page;
 
-  await step('the app opens in its own window: games database, isolation, Stockfish multi-threaded', async () => {
+  await step('the app opens in its own window: games database, isolation, Stockfish 19 — the program, with its full network', async () => {
     await appReady(page);
     const env = await page.eval(`({ origin: location.origin, isolated: crossOriginIsolated, desktop: !!window.plymentor, node: typeof require, title: document.title, brand: document.querySelector('.topbar .brand')?.innerText })`);
     assert(env.origin === 'app://plymentor' && env.isolated && env.desktop, JSON.stringify(env));
     assert(env.title === 'Plymentor' && env.brand === 'Plymentor', `the name: ${env.title} / ${env.brand}`);
     assert(env.node === 'undefined', 'the window has no Node.js');
     const p = await page.waitFor(`(t => /Stockfish/.test(t) && t)([...document.querySelectorAll('.status-pills .pill')].map(e => e.innerText).join(' | '))`, { timeout: 60000, what: 'the engine pill' });
-    assert(/Multithread/i.test(p), p);
+    assert(/Stockfish 19(?! Lite)/.test(p) && !/WASM/i.test(p), p);
+    const title = await page.eval(`[...document.querySelectorAll('.status-pills .pill')].find(e => /Stockfish/.test(e.innerText)).title`);
+    assert(/official Stockfish program with its full neural network, multi-threaded/.test(title), title);
+    const running = stockfishProcesses();
+    assert(running.length >= 1, `the program runs: ${running.join(', ') || 'none'}`);
   });
 
   await step('the coach starts and greets through the tools (fake coach, real MCP server)', async () => {
@@ -1497,12 +1507,16 @@ async function main() {
     assert(!bad.length, JSON.stringify(bad.slice(0, 8), null, 1));
   });
 
-  await step('closing the window closes the games database and the coach, and the app ends', async () => {
+  await step('closing the window closes the games database, the coach and Stockfish, and the app ends', async () => {
     await page.eval(`(window.close(), true)`).catch(() => {});
     const code = await app.waitForExit(20000);
     assert(code === 0, `exit code ${code}`);
     const logText = readFileSync(join(HOME, 'logs', 'plymentor.log'), 'utf8');
     assert(/closing the coach sessions/.test(logText), 'the coach sessions were closed');
+    let left = stockfishProcesses();
+    for (const t0 = Date.now(); left.length && Date.now() - t0 < 5000; left = stockfishProcesses()) await sleep(250);
+    assert(!left.length, `Stockfish processes left: ${left.length}`);
+    assert(!/\[stockfish\]/.test(logText), `nothing went wrong with Stockfish: ${logText.split('\n').filter(l => l.includes('[stockfish]')).slice(0, 3).join(' / ')}`);
   });
 
   await step('starting again: the games, the analyses and the settings are still there', async () => {
@@ -1635,6 +1649,30 @@ async function main() {
         running.kill();
       }
     });
+
+  await step('Stockfish, the program, cannot start (as when an antivirus blocks it): the window says why and analyses with Stockfish WebAssembly', async () => {
+    if (app.exitCode === null) {
+      await page.eval('(window.close(), true)').catch(() => {});
+      await app.waitForExit(20000);
+    }
+    // (a file that is not a program: Windows refuses to start it)
+    app = await launch({ env: { ...ENV, PLYMENTOR_STOCKFISH_PATH: join(ROOT, 'LICENSE') } });
+    page = app.page;
+    await appReady(page);
+    const p = await page.waitFor(`(t => /Stockfish/.test(t) && t)([...document.querySelectorAll('.status-pills .pill')].map(e => e.innerText).join(' | '))`, { timeout: 60000, what: 'the engine pill' });
+    assert(/Stockfish 19 Lite WASM Multithreaded/.test(p), p);
+    const title = await page.eval(`[...document.querySelectorAll('.status-pills .pill')].find(e => /Stockfish/.test(e.innerText)).title`);
+    assert(/lighter WebAssembly build, multi-threaded, on this computer — the full Stockfish program could not start \(Stockfish could not start: /.test(title), title);
+    await go(page, '#/settings');
+    await page.waitFor(`[...document.querySelectorAll('.card')].some(c => /Engine \\(Stockfish\\)/.test(c.innerText) && /could not start/.test(c.innerText))`, { what: "Settings' engine card saying why" });
+    await go(page, '#/analysis');
+    const sf = '.side-col.middle .engine:not(.maia)';
+    await page.waitFor(`document.querySelector('${sf} .switch')`, { what: "Stockfish's panel" });
+    if (!(await page.eval(`!!document.querySelector('${sf} .switch.on')`))) await page.click(`${sf} .switch`);
+    await page.waitFor(`/depth (1[0-9]|[2-9][0-9])/.test(document.querySelector('${sf}')?.innerText || '')`, { timeout: 30000, what: 'WebAssembly Stockfish at depth ≥ 10 on the board' });
+    assert(/\[stockfish\] (Stockfish )?could not start/.test(readFileSync(join(HOME, 'logs', 'plymentor.log'), 'utf8')), 'the log says why');
+    assert(!stockfishProcesses().length, 'no program running');
+  });
 }
 
 try {

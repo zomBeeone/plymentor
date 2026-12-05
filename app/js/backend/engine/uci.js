@@ -1,5 +1,6 @@
-// UCI engine wrapper. In the app the engine is Stockfish compiled to WebAssembly, running in its own Web Worker;
-// in tests it can be any UCI process. Searches are serialized; scores are normalized to White's point of view.
+// UCI engine wrapper. In the app the engine is Stockfish, the program, which the main process runs (native.js) — or,
+// without it, Stockfish compiled to WebAssembly in its own Web Worker; in tests it can be any UCI process. Searches are
+// serialized; scores are normalized to White's point of view.
 import { Emitter } from '../emitter.js';
 
 /** Parses an `info` line. Returns null for lines without a principal variation. */
@@ -91,10 +92,101 @@ export function workerTransport(url) {
       onExit(new Error(`Stockfish stopped working${e.message ? `: ${e.message}` : ''}`));
     };
     return {
+      kind: 'wasm',
       send: cmd => worker.postMessage(cmd),
       onLine: fn => (onLine = fn),
       onExit: fn => (onExit = fn),
       close: () => worker.terminate(),
+    };
+  };
+}
+
+/**
+ * A transport that starts with `primary` and goes on with `fallback` when the primary ends before it has answered `uci`
+ * — or has not answered within `wait` ms — (a program that is missing, blocked or crashes at once): what was sent to it
+ * is sent again to the fallback. The primary's lines are held until its `uciok`, so the engine hears one engine only.
+ * onFallback(error) is told why. Its `kind` is the kind of the transport in use.
+ */
+export function fallbackTransport(primary, fallback, onFallback = () => {}, wait = 20_000) {
+  return () => {
+    let onLine = () => {};
+    let onExit = () => {};
+    let current = null;
+    let trying = true; // on the primary, which has not answered yet
+    let closed = false;
+    let timer = null;
+    const sent = [];
+    const held = [];
+    const attach = (t, isPrimary) => {
+      current = t;
+      t.onLine(line => {
+        if (t !== current) return;
+        if (isPrimary && trying) {
+          held.push(line);
+          if (line.trim() !== 'uciok') return;
+          trying = false;
+          clearTimeout(timer);
+          sent.length = 0;
+          for (const l of held.splice(0)) onLine(l);
+          return;
+        }
+        onLine(line);
+      });
+      t.onExit(err => {
+        if (t !== current) return;
+        if (isPrimary && trying) switchOver(err);
+        else onExit(err);
+      });
+    };
+    const switchOver = err => {
+      if (!trying || closed) return;
+      trying = false;
+      clearTimeout(timer);
+      held.length = 0;
+      const old = current;
+      onFallback(err);
+      try {
+        old.close();
+      } catch {
+        /* gone */
+      }
+      let t;
+      try {
+        t = fallback();
+      } catch (e) {
+        onExit(e);
+        return;
+      }
+      attach(t, false);
+      for (const cmd of sent.splice(0)) t.send(cmd);
+    };
+    let first;
+    try {
+      first = primary();
+    } catch (err) {
+      trying = false;
+      onFallback(err);
+    }
+    if (first) {
+      attach(first, true);
+      timer = setTimeout(() => switchOver(new Error(`Stockfish did not answer in ${Math.round(wait / 1000)} s.`)), wait);
+      timer.unref?.();
+    } else attach(fallback(), false);
+    return {
+      get kind() {
+        return current?.kind;
+      },
+      send: cmd => {
+        if (trying) sent.push(cmd);
+        current.send(cmd);
+      },
+      onLine: fn => (onLine = fn),
+      onExit: fn => (onExit = fn),
+      close: () => {
+        closed = true;
+        clearTimeout(timer);
+        current.close();
+      },
     };
   };
 }
@@ -239,9 +331,10 @@ export class UciEngine extends Emitter {
     const parts = ['go'];
     if (infinite) parts.push('infinite');
     else {
-      if (depth) parts.push('depth', depth);
-      if (nodes) parts.push('nodes', nodes);
-      if (movetime) parts.push('movetime', movetime);
+      // (whole numbers: what the main process lets through to Stockfish, the program)
+      if (depth) parts.push('depth', Math.max(1, Math.round(depth)));
+      if (nodes) parts.push('nodes', Math.max(1, Math.round(nodes)));
+      if (movetime) parts.push('movetime', Math.max(1, Math.round(movetime)));
       if (parts.length === 1) parts.push('depth', 18);
     }
     return new Promise((resolve, reject) => {

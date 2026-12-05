@@ -3,7 +3,8 @@
 //                     of branding/), data/openings, js/ (bundled screens and workers), engine/ (Stockfish WebAssembly,
 //                     Maia 3's model), voice/ (onnxruntime for the natural voice and Maia)
 //   build/desktop/    the main process (main.mjs), the window's preload (preload.cjs), the coaches' MCP server (mcp.cjs),
-//                     the game database's processes (gigabase-job.mjs: unpacking and indexing; gigabase-query.mjs)
+//                     the game database's processes (gigabase-job.mjs: unpacking and indexing; gigabase-query.mjs),
+//                     Stockfish, the program (stockfish/: on Windows)
 //   build/resources/  the icon electron-builder puts on the .exe, the portable .exe's splash
 // `npm start` runs it with Electron; `npm run dist` packages it into release/ (portable .exe and installer).
 import { build } from 'esbuild';
@@ -14,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { APP_VERSION } from '../shared/protocol.js';
 import { maiaModel, MAIA_MODEL } from './maia-model.mjs';
+import { stockfishNative, STOCKFISH_NATIVE, STOCKFISH_NATIVE_URL } from './stockfish-native.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'build');
@@ -39,11 +41,37 @@ copy('app/vendor/xterm.css', 'vendor/xterm.css');
 mkdirSync(join(web, 'data', 'openings'), { recursive: true });
 for (const f of ['a.tsv', 'b.tsv', 'c.tsv', 'd.tsv', 'e.tsv', 'COPYING.txt']) copy(`data/openings/${f}`, `data/openings/${f}`);
 
-// Stockfish 19 (WebAssembly, lite network): multi-threaded and single-threaded builds.
+// Stockfish 19 (WebAssembly, lite network): multi-threaded and single-threaded builds — the window's engines when
+// Stockfish, the program, is not there or cannot start.
 mkdirSync(join(web, 'engine'), { recursive: true });
 for (const f of ['stockfish-19-lite.js', 'stockfish-19-lite.wasm', 'stockfish-19-lite-single.js', 'stockfish-19-lite-single.wasm'])
   cpSync(join(nm, 'stockfish', 'bin', f), join(web, 'engine', f));
 cpSync(join(nm, 'stockfish', 'Copying.txt'), join(web, 'engine', 'COPYING.txt'));
+
+// Stockfish 19, the official program for Windows with its full neural network, which the main process runs for the
+// window's engines (desktop/engines.js): downloaded once (scripts/stockfish-native.mjs), with its licence, its authors
+// and where its source is. (Built elsewhere than on Windows — the Linux branch —, the app has the WebAssembly only.)
+if (process.platform === 'win32') {
+  const sf = join(out, 'desktop', 'stockfish');
+  const from = await stockfishNative();
+  mkdirSync(sf, { recursive: true });
+  for (const f of ['stockfish.exe', 'COPYING.txt', 'AUTHORS.txt']) cpSync(join(from, f), join(sf, f));
+  writeFileSync(
+    join(sf, 'README.txt'),
+    `Stockfish ${STOCKFISH_NATIVE.version} — the official program of the Stockfish developers for Windows (x86-64, "universal": it runs
+the fastest code the processor can), with its neural network inside: stockfish.exe is ${STOCKFISH_NATIVE.exe} of
+${STOCKFISH_NATIVE_URL}
+(SHA-256 of the zip ${STOCKFISH_NATIVE.zipSha256};
+of the program ${STOCKFISH_NATIVE.exeSha256}).
+
+Stockfish is free software under the GNU General Public License, version 3 (COPYING.txt); its authors are in
+AUTHORS.txt. Its source code — the corresponding source of this program — is at
+${STOCKFISH_NATIVE.source}
+and in that release's zip (${STOCKFISH_NATIVE.release}).
+Plymentor runs it as a separate program and talks to it in the UCI protocol.
+`,
+  );
+}
 
 // Maia 3, the human-like engine beside Stockfish: its model (run by js/maia.js with onnxruntime-web), downloaded once
 // (scripts/maia-model.mjs), and where it comes from.

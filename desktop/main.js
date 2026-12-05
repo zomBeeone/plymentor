@@ -9,6 +9,7 @@
 //   app\ (the window's storage), users\ (the coach's settings and notes), coach-workspace\, logs\, gigabase\ (the game
 //   database the student added, for the opening explorer — see gigabase/manager.js), backups\ (the games, saved before
 //   each update), update.json.
+// - Runs Stockfish, the official program, for the window's engines (engines.js), over a message port.
 // - Looks for updates on Plymentor's GitHub releases and installs one when the student says so (updates.js).
 import { app, BrowserWindow, Menu, MessageChannelMain, dialog, ipcMain, protocol, session, shell, utilityProcess } from 'electron';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
@@ -19,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { HOME_DIR, userDir } from './store.js';
 import { CoachHost } from './host.js';
 import { GameDatabases } from './gigabase/manager.js';
+import { NativeEngines } from './engines.js';
 import { Updates } from './updates.js';
 import { APP_ORIGIN, APP_VERSION, LOCAL_PROFILE_ID } from '../shared/protocol.js';
 
@@ -29,6 +31,9 @@ const APP_HOST = new URL(APP_ORIGIN).host;
 const START_URL = `${APP_ORIGIN}/index.html`;
 // The CLIs start the MCP server as a separate process: it must be a real file, outside app.asar.
 const MCP_SCRIPT = join(HERE, 'mcp.cjs').replace(`${sep}app.asar${sep}`, `${sep}app.asar.unpacked${sep}`);
+// Stockfish, the official program, runs as a process of its own: a real file too. (PLYMENTOR_STOCKFISH_PATH: another
+// program in its place — the end-to-end test gives one that cannot start, to see the window fall back to WebAssembly.)
+const STOCKFISH_EXE = process.env.PLYMENTOR_STOCKFISH_PATH || join(HERE, 'stockfish', 'stockfish.exe').replace(`${sep}app.asar${sep}`, `${sep}app.asar.unpacked${sep}`);
 const SOURCE_URL = 'https://github.com/zomBeeone/plymentor';
 
 // ---------------------------------------------------------------------------------------------
@@ -284,6 +289,20 @@ ipcMain.on('coach-connect', event => {
   event.sender.postMessage('coach-port', null, [port2]);
 });
 
+// ---------------------------------------------------------------------------------------------
+// Stockfish, the program, for the window's backend: a port for its engines when the window starts the backend (without
+// the program, none: the backend runs Stockfish WebAssembly)
+
+const engines = new NativeEngines({ exe: STOCKFISH_EXE, log });
+
+ipcMain.on('engine-connect', event => {
+  if (!win || event.sender !== win.webContents || !isAppUrl(event.senderFrame?.url || '')) return;
+  if (!engines.available) return event.sender.postMessage('engine-port', { available: false });
+  const { port1, port2 } = new MessageChannelMain();
+  engines.serve(port1);
+  event.sender.postMessage('engine-port', { available: true }, [port2]);
+});
+
 const FOLDERS = {
   data: () => HOME_DIR,
   notes: () => userDir(LOCAL_PROFILE_ID),
@@ -503,10 +522,12 @@ function createWindow() {
   win.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
     if (!isMainFrame || isSameDocument) return;
     for (const s of [...pageSockets]) s.close(); // a reloaded page connects again
+    engines.closeAll(); // (and starts its engines again)
   });
   win.webContents.on('render-process-gone', async (_e, details) => {
     log('window process gone:', details.reason, details.exitCode);
     for (const s of [...pageSockets]) s.close();
+    engines.closeAll();
     if (details.reason === 'clean-exit' || !win || win.isDestroyed()) return;
     const { response } = await dialog.showMessageBox(win, { type: 'error', title: 'Plymentor', message: 'The Plymentor window stopped working.', detail: `Reason: ${details.reason}. Your games are saved.`, buttons: ['Reload', 'Quit'], defaultId: 0 });
     if (response === 0) win.reload();
@@ -574,6 +595,7 @@ app.on('window-all-closed', () => app.quit());
 let hostClosed = false;
 app.on('will-quit', e => {
   databases.close();
+  engines.closeAll({ now: true });
   updates.stop();
   if (!host || hostClosed) return updates.runPending();
   e.preventDefault();
@@ -590,6 +612,7 @@ if (app.hasSingleInstanceLock())
   app.whenReady().then(async () => {
     hardenSession(session.defaultSession);
     if (!existsSync(MCP_SCRIPT)) log('MCP server missing:', MCP_SCRIPT);
+    if (!engines.available) log('Stockfish (the program) missing:', STOCKFISH_EXE, '— the window runs Stockfish WebAssembly');
     host = new CoachHost({ mcpScript: MCP_SCRIPT, log, databases });
     try {
       const port = await host.listen();
