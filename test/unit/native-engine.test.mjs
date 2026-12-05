@@ -16,6 +16,10 @@ import { STOCKFISH, ROOT } from './setup.mjs';
 
 const skip = STOCKFISH && /stockfish/i.test(STOCKFISH) ? false : 'Stockfish (native) not found';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** Waits until cond() (a fixed pause races with setImmediate when the computer is busy, e.g. the whole suite running). */
+async function until(cond, what, ms = 5000) {
+  for (const t0 = Date.now(); !cond(); await sleep(5)) if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
+}
 
 /** A message channel like the app's: the main process's end (MessagePortMain-like) and the backend's (MessagePort-like). */
 function channel() {
@@ -111,7 +115,7 @@ test('the fallback: the program answering is used, its lines held until its ucio
   const lines = [];
   t.onLine(l => lines.push(l));
   t.send('uci');
-  await sleep(10);
+  await until(() => lines.includes('uciok'), "the program's uciok");
   assert.deepEqual(lines, ['id name Fake native', 'option name Threads type spin default 1 min 1 max 4', 'uciok']);
   assert.equal(t.kind, 'native');
   assert.equal(wasm.made.length, 0);
@@ -131,7 +135,7 @@ test('the fallback: the program answering is used, its lines held until its ucio
   t2.send('uci');
   native2.made[0].line('Stockfish 19 by the Stockfish developers (see AUTHORS file)');
   native2.made[0].exit(new Error('Stockfish could not start: spawn UNKNOWN'));
-  await sleep(10);
+  await until(() => lines2.includes('uciok'), "WebAssembly's uciok");
   assert.deepEqual(why, ['Stockfish could not start: spawn UNKNOWN']);
   assert.ok(native2.made[0].closed);
   assert.deepEqual(wasm2.made[0].sent, ['uci']);
@@ -147,7 +151,7 @@ test('the fallback: the program answering is used, its lines held until its ucio
   const lines3 = [];
   t3.onLine(l => lines3.push(l));
   t3.send('uci');
-  await sleep(80);
+  await until(() => lines3.includes('uciok'), "WebAssembly's uciok after the wait");
   native3.made[0].line('uciok');
   assert.match(why.at(-1), /did not answer/);
   assert.equal(t3.kind, 'wasm');
