@@ -32,6 +32,7 @@ import {
 import { createReport } from '../reports.js';
 import { describeAppState, ENGINE_SCREENS } from './state.js';
 import { toolDef, validate, HOST_TOOLS, SCREENS, ENGINE_LABELS } from '../../../../shared/tools.js';
+import { untrustedText } from '../../../../shared/untrusted.js';
 
 export class ToolError extends Error {}
 
@@ -434,6 +435,61 @@ const executors = {
     const ids = game_ids?.length ? game_ids : allGameIds({ player: names.join(','), analyzed: '1' });
     if (!ids.length) return 'No analysed games of the student yet: analyse some with analyze_games.';
     return describeStats(playerStats({ names, gameIds: ids }), { moments: 10 });
+  },
+
+  async get_account_profile({ provider = 'all' }) {
+    const accounts = getSettings().accounts || {};
+    const keys = provider === 'all' ? ['lichess', 'chesscom'] : [provider];
+    const sections = [];
+    for (const k of keys) {
+      const a = accounts[k];
+      if (!a) continue;
+      const label = k === 'lichess' ? 'Lichess' : 'Chess.com';
+      const lines = [`${label}: ${untrustedText(a.username)}${a.title ? ` (${untrustedText(a.title)})` : ''}`];
+      if (a.url) lines.push(`Profile: ${untrustedText(a.url)}`);
+      if (a.fetchedAt) lines.push(`Last refreshed: ${new Date(a.fetchedAt).toISOString().slice(0, 10)}`);
+      if (Number.isFinite(a.gamesTotal)) lines.push(`Public games total: ${a.gamesTotal}`);
+      if (a.ratings?.length) {
+        const rText = a.ratings
+          .slice(0, 12)
+          .map(r => {
+            let s = `${untrustedText(r.perf)} ${r.rating}`;
+            if (r.best) s += ` (best ${r.best})`;
+            if (r.games) s += ` [${r.games} games${r.win !== undefined ? `: ${r.win}W/${r.loss}L/${r.draw}D` : ''}]`;
+            return s;
+          })
+          .join('; ');
+        lines.push(`Ratings: ${rText}`);
+      } else {
+        lines.push('Ratings: none recorded yet.');
+      }
+      if (a.historySupported) {
+        if (a.ratingHistory?.length) {
+          const hText = a.ratingHistory
+            .slice(0, 10)
+            .filter(s => s.points?.length)
+            .map(s => {
+              const first = s.points[0];
+              const last = s.points[s.points.length - 1];
+              const recent = s.points.slice(-12).map(p => `${p[0]} ${p[1]}`).join(', ');
+              return `${untrustedText(s.perf)}: ${first[1]} (${first[0]}) -> ${last[1]} (${last[0]}) [${s.points.length} pts]; recent points: ${recent}`;
+            })
+            .join('; ');
+          lines.push(hText ? `Rating history: ${hText}` : `Rating history: ${untrustedText(a.historyNote || 'No rating-history points returned.')}`);
+        } else {
+          lines.push(`Rating history: ${untrustedText(a.historyNote || 'No rating-history points returned.')}`);
+        }
+      } else {
+        lines.push(`Rating history: unavailable (${untrustedText(a.historyNote || "Chess.com's Published Data API provides current and best ratings, but no historical rating time-series endpoint.")})`);
+      }
+      sections.push(lines.join('\n'));
+    }
+    if (!sections.length) {
+      return provider === 'all'
+        ? 'No public Lichess or Chess.com accounts are connected in Settings.'
+        : `No public ${provider === 'lichess' ? 'Lichess' : 'Chess.com'} account is connected in Settings.`;
+    }
+    return sections.join('\n\n').slice(0, 6000);
   },
 
   async analyze_games({ game_ids, limit = 10, depth, reanalyse = false, wait_seconds = 240 }) {

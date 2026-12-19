@@ -48,6 +48,8 @@ function defaults() {
       maiaThreads: Math.max(1, Math.min(4, Math.floor(cores / 4))),
     },
     board: { theme: 'brown', pieces: 'cburnett', sound: true, coords: true, bestArrow: true, evalBar: true },
+    accounts: { lichess: null, chesscom: null },
+    accountDrafts: { lichess: '', chesscom: '' },
     lichessToken: '',
   };
 }
@@ -69,6 +71,86 @@ const int = (v, lo, hi, dflt) => {
   return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : dflt;
 };
 const text = (v, max) => String(v ?? '').slice(0, max);
+
+export const ACCOUNT_LIMITS = {
+  maxRatings: 12,
+  maxHistorySeries: 10,
+  maxHistoryPoints: 200,
+};
+
+function normalizeRatingEntry(r) {
+  if (!r || typeof r !== 'object') return null;
+  const perf = text(r.perf, 30).trim();
+  const rating = int(r.rating, 0, 4000, -1);
+  if (!perf || rating < 0) return null;
+  const out = { perf, rating, games: int(r.games, 0, 10_000_000, 0) };
+  if (r.best !== undefined && r.best !== null) {
+    const best = int(r.best, 0, 4000, -1);
+    if (best >= 0) out.best = best;
+  }
+  if (r.rd !== undefined && r.rd !== null) {
+    const rd = int(r.rd, 0, 1000, -1);
+    if (rd >= 0) out.rd = rd;
+  }
+  if (r.prov !== undefined) out.prov = !!r.prov;
+  if (r.win !== undefined) out.win = int(r.win, 0, 10_000_000, 0);
+  if (r.loss !== undefined) out.loss = int(r.loss, 0, 10_000_000, 0);
+  if (r.draw !== undefined) out.draw = int(r.draw, 0, 10_000_000, 0);
+  return out;
+}
+
+function normalizeHistorySeries(s) {
+  if (!s || typeof s !== 'object') return null;
+  const perf = text(s.perf, 30).trim();
+  if (!perf || !Array.isArray(s.points)) return null;
+  const points = [];
+  for (const pt of s.points) {
+    if (!Array.isArray(pt) || pt.length < 2) continue;
+    const date = text(pt[0], 16).trim();
+    const rating = int(pt[1], 0, 4000, -1);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || rating < 0) continue;
+    points.push([date, rating]);
+  }
+  return { perf, points: points.slice(-ACCOUNT_LIMITS.maxHistoryPoints) };
+}
+
+export function normalizeAccount(provider, raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rawName = text(raw.username, 40).trim();
+  const username = provider === 'chesscom' ? rawName.toLowerCase() : rawName;
+  if (!/^[\w-]{2,30}$/.test(username)) return null;
+  const url = text(raw.url, 120).trim();
+  const safeUrl = /^https:\/\/(lichess\.org|www\.chess\.com|api\.chess\.com)\//.test(url) ? url : '';
+  const fetchedAt = int(raw.fetchedAt, 0, 9_999_999_999_999, 0);
+  const ratings = Array.isArray(raw.ratings) ? raw.ratings.map(normalizeRatingEntry).filter(Boolean).slice(0, ACCOUNT_LIMITS.maxRatings) : [];
+  const ratingHistory =
+    provider === 'lichess' && Array.isArray(raw.ratingHistory)
+      ? raw.ratingHistory.map(normalizeHistorySeries).filter(Boolean).slice(0, ACCOUNT_LIMITS.maxHistorySeries)
+      : [];
+  const rawAuto = raw.autoImport && typeof raw.autoImport === 'object' ? raw.autoImport : {};
+  const rawSyncAt = Number(rawAuto.lastSyncAt);
+  const lastSyncAt = Number.isFinite(rawSyncAt) && rawSyncAt > 0 ? Math.min(Math.round(rawSyncAt), 9_999_999_999_999) : null;
+  const out = {
+    provider,
+    username,
+    url: safeUrl,
+    title: text(raw.title, 16).trim(),
+    country: text(raw.country, 40).trim(),
+    fetchedAt,
+    ratings,
+    ratingHistory,
+    historySupported: provider === 'lichess',
+    historyNote: text(raw.historyNote, 240).trim(),
+    autoImport: {
+      enabled: rawAuto.enabled === true,
+      lastSyncAt,
+    },
+  };
+  if (raw.gamesTotal !== undefined && raw.gamesTotal !== null) out.gamesTotal = int(raw.gamesTotal, 0, 10_000_000, 0);
+  if (raw.createdAt !== undefined && raw.createdAt !== null) out.createdAt = int(raw.createdAt, 0, 9_999_999_999_999, 0);
+  if (raw.lastOnline !== undefined && raw.lastOnline !== null) out.lastOnline = int(raw.lastOnline, 0, 9_999_999_999_999, 0);
+  return out;
+}
 
 /** Repairs values that are not valid (an older app version, a crafted request). Only known keys are kept. */
 function normalize(s) {
@@ -116,6 +198,14 @@ function normalize(s) {
       coords: s.board?.coords !== false,
       bestArrow: s.board?.bestArrow !== false,
       evalBar: s.board?.evalBar !== false,
+    },
+    accounts: {
+      lichess: normalizeAccount('lichess', s.accounts?.lichess),
+      chesscom: normalizeAccount('chesscom', s.accounts?.chesscom),
+    },
+    accountDrafts: {
+      lichess: text(s.accountDrafts?.lichess, 100).trim(),
+      chesscom: text(s.accountDrafts?.chesscom, 100).trim(),
     },
     lichessToken: text(s.lichessToken, 200).trim(),
   };

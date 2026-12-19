@@ -11,6 +11,7 @@ import { APP_VERSION } from '../../../shared/protocol.js';
 import { gigabase, useGigabase, GigabaseJob, addGigabase, reindexGigabase } from '../gigabase.js';
 import { UpdateSettings } from '../update.js';
 import { engineDescription } from '../engine.js';
+import { buildRatingHistoryPlot, formatRatingDelta } from './account-history.js';
 
 const SOURCE_URL = typeof __SOURCE_URL__ === 'string' ? __SOURCE_URL__ : '';
 const desktop = () => window.plymentor;
@@ -393,6 +394,205 @@ function GameDatabaseSettings() {
 const gbSize = bytes => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.max(0.1, bytes / 1024 ** 2).toFixed(1)} MB`);
 
 // ---------------------------------------------------------------------------------------------
+// Connected public accounts (Lichess & Chess.com, username-only public data)
+
+function RatingHistoryChart({ providerLabel, perf, plot }) {
+  const deltaText = formatRatingDelta(plot.delta);
+  const summaryText = plot.count === 1 ? `${plot.start.rating} (${deltaText})` : `${plot.start.rating} → ${plot.end.rating} (${deltaText})`;
+  const rangeText = plot.count === 1 ? `${plot.start.date} · 1 pt` : `${plot.start.date} – ${plot.end.date} · ${plot.count} pts`;
+  const ariaLabel = `${providerLabel} ${perf} rating history: ${plot.start.rating} on ${plot.start.date} to ${plot.end.rating} on ${plot.end.date}, ${deltaText}, ${plot.count} point${plot.count === 1 ? '' : 's'}`;
+  const firstPt = plot.points[0];
+  const lastPt = plot.points[plot.points.length - 1];
+
+  return html`<div class="col" style="gap:4px;padding:8px;border:1px solid var(--border);border-radius:6px;min-width:0">
+    <div class="row wrap" style="justify-content:space-between;gap:6px;font-size:12.5px">
+      <span><b>${providerLabel} · ${perf}</b></span>
+      <span>${summaryText}</span>
+    </div>
+    <svg viewBox=${`0 0 ${plot.width} ${plot.height}`} role="img" aria-label=${ariaLabel} style="width:100%;height:auto;max-height:60px;display:block;color:var(--accent, currentColor)">
+      <title>${`${providerLabel} ${perf} rating history (${plot.start.date} to ${plot.end.date})`}</title>
+      ${plot.points.length >= 2 && html`<polyline fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round" points=${plot.polyline} />`}
+      <circle cx=${firstPt.x} cy=${firstPt.y} r="2.25" fill="currentColor" />
+      ${plot.points.length >= 2 && html`<circle cx=${lastPt.x} cy=${lastPt.y} r="2.75" fill="currentColor" />`}
+    </svg>
+    <div class="muted" style="font-size:11.5px">${rangeText}</div>
+  </div>`;
+}
+
+function AccountCard({ provider, label, account, draft = '', autoStatus, onUpdated }) {
+  const initialUsername = account?.username || draft || '';
+  const [username, setUsername] = useState(initialUsername);
+  const [busy, setBusy] = useState(null);
+  const [maxGames, setMaxGames] = useState(50);
+  const [months, setMonths] = useState(2);
+  const [importResult, setImportResult] = useState('');
+
+  const shown = useRef(initialUsername);
+  useEffect(() => {
+    const next = account?.username || draft || '';
+    if (shown.current === next) return;
+    shown.current = next;
+    setUsername(next);
+  }, [account?.username, draft]);
+
+  const saveDraft = () => {
+    const next = username.trim();
+    if (next === (draft || '')) return;
+    shown.current = next;
+    save({ accountDrafts: { [provider]: next } }, true);
+  };
+
+  const connect = async () => {
+    const u = username.trim();
+    if (!u) return toast(`Enter a ${label} username`, 'error');
+    setBusy('connect');
+    try {
+      const res = await post('/api/accounts/connect', { provider, username: u });
+      onUpdated(res.settings);
+      toast(`${label} account "${res.account.username}" connected.`, 'success', 2500);
+    } catch (e) {
+      toast(e.message, 'error', 7000);
+    }
+    setBusy(null);
+  };
+
+  const disconnect = async () => {
+    if (!confirm(`Disconnect and forget your ${label} account details from Settings? Imported games stay in your library.`)) return;
+    setBusy('disconnect');
+    try {
+      const res = await post('/api/accounts/disconnect', { provider });
+      onUpdated(res.settings);
+      setImportResult('');
+      toast(`${label} account forgotten.`, 'success', 2000);
+    } catch (e) {
+      toast(e.message, 'error', 7000);
+    }
+    setBusy(null);
+  };
+
+  const importGames = async () => {
+    const u = (account?.username || username).trim();
+    if (!u) return toast(`Enter a ${label} username`, 'error');
+    setBusy('import');
+    setImportResult('');
+    try {
+      const r = await post(
+        '/api/games/import-online',
+        provider === 'lichess' ? { site: 'lichess', username: u, max: maxGames } : { site: 'chesscom', username: u, months },
+      );
+      const base = `${r.imported} imported${r.duplicates ? `, ${r.duplicates} already in library` : ''}${r.errors ? `, ${r.errors} unreadable` : ''}${r.skipped ? `, ${r.skipped} skipped` : ''}`;
+      const extra = provider === 'chesscom' && r.archivesFetched !== undefined ? ` (from ${r.archivesFetched} of ${r.archivesTotal} monthly archives)` : '';
+      const msg = base + extra;
+      setImportResult(msg);
+      toast(msg, 'success', 7000);
+      window.dispatchEvent(new Event('cc:games-changed'));
+    } catch (e) {
+      toast(e.message, 'error', 8000);
+    }
+    setBusy(null);
+  };
+
+  const toggleAutoImport = async enabled => {
+    setBusy('auto-import');
+    try {
+      const res = await post('/api/accounts/auto-import', { provider, enabled });
+      onUpdated(res.settings);
+      toast(
+        enabled
+          ? `Auto-import enabled for ${label} (runs on startup and every 6 hours while open).`
+          : `Auto-import disabled for ${label}.`,
+        'success',
+        3000,
+      );
+    } catch (e) {
+      toast(e.message, 'error', 7000);
+    }
+    setBusy(null);
+  };
+
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  const autoEnabled = !!account?.autoImport?.enabled;
+  const lastSyncAt = account?.autoImport?.lastSyncAt;
+  const autoStatusText = (() => {
+    if (!autoEnabled) return 'Off — opt in to import new games automatically on startup and every 6 hours while open.';
+    if (isOffline || autoStatus?.state === 'offline') return 'Paused (offline) — will retry when back online.';
+    if (autoStatus?.state === 'syncing') return 'Checking for new games…';
+    if (autoStatus?.state === 'error') return `Paused (${autoStatus.message}) — will retry later.`;
+    if (lastSyncAt) return `Last auto-import: ${new Date(lastSyncAt).toLocaleString()}`;
+    return 'Enabled — will check on startup or next 6-hour interval.';
+  })();
+
+  const historyCharts = (account?.ratingHistory || [])
+    .map(s => ({ perf: s.perf, plot: buildRatingHistoryPlot(s.points) }))
+    .filter(s => s.plot.count > 0);
+
+  return html`<div class="col" style="padding:10px 0;border-top:1px solid var(--border)">
+    <div class="row wrap" style="gap:8px;align-items:end">
+      <label class="field" style="min-width:200px"><span>${label} username</span>
+        <input type="text" value=${username} placeholder=${provider === 'lichess' ? 'e.g. DrNykterstein' : 'e.g. hikaru'} onInput=${e => setUsername(e.currentTarget.value)} onBlur=${saveDraft} onKeyDown=${e => e.key === 'Enter' && connect()} />
+      </label>
+      <button class="btn primary" disabled=${!!busy} onClick=${connect}>${busy === 'connect' ? html`<span class="spinner"></span> Fetching…` : account ? 'Refresh' : 'Connect'}</button>
+      ${account && html`<button class="btn ghost danger" disabled=${!!busy} onClick=${disconnect}>Disconnect</button>`}
+    </div>
+    ${account &&
+    html`<div class="col" style="gap:6px;font-size:13px">
+      <div class="row wrap" style="gap:8px">
+        <span class="badge green">Connected: ${account.title ? `${account.title} ` : ''}${account.username}</span>
+        ${account.fetchedAt ? html`<span class="muted">Updated ${new Date(account.fetchedAt).toLocaleDateString()}</span>` : null}
+        ${Number.isFinite(account.gamesTotal) ? html`<span class="muted">· ${account.gamesTotal.toLocaleString()} public games</span>` : null}
+      </div>
+      ${account.ratings?.length
+        ? html`<div class="row wrap" style="gap:10px">${account.ratings.map(
+            r => html`<span><b>${r.perf}</b>: ${r.rating}${r.best ? ` (best ${r.best})` : ''}${r.games ? html` <span class="muted">(${r.games})</span>` : ''}</span>`,
+          )}</div>`
+        : html`<div class="muted">No rated games recorded on this account yet.</div>`}
+      ${account.historySupported
+        ? historyCharts.length
+          ? html`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-top:4px">
+              ${historyCharts.map(s => html`<${RatingHistoryChart} providerLabel=${label} perf=${s.perf} plot=${s.plot} />`)}
+            </div>`
+          : html`<div class="muted">${account.historyNote || 'No cached public rating-history points were returned.'}</div>`
+        : html`<div class="muted">${account.historyNote || "Chess.com's public API provides current and best ratings, not a historical rating-history endpoint."}</div>`}
+      <div class="row wrap" style="gap:8px;margin-top:4px">
+        ${provider === 'lichess'
+          ? html`<label class="row muted">Recent games:
+              <select value=${String(maxGames)} onChange=${e => setMaxGames(Number(e.currentTarget.value))}>
+                ${[25, 50, 100, 200].map(n => html`<option value=${String(n)}>${n} games</option>`)}
+              </select></label>`
+          : html`<label class="row muted">Recent archives:
+              <select value=${String(months)} onChange=${e => setMonths(Number(e.currentTarget.value))}>
+                ${[1, 2, 3, 6, 12].map(n => html`<option value=${String(n)}>last ${n} month${n > 1 ? 's' : ''}</option>`)}
+              </select></label>`}
+        <button class="btn" disabled=${!!busy} onClick=${importGames}>${busy === 'import' ? html`<span class="spinner"></span> Importing…` : 'Import games'}</button>
+      </div>
+      <div class="col" style="gap:2px;margin-top:4px">
+        <label class="row" style="gap:6px">
+          <input type="checkbox" checked=${autoEnabled} disabled=${!!busy} onChange=${e => toggleAutoImport(e.currentTarget.checked)} />
+          <span>Auto-import newly published games (every 6 hours while open)</span>
+        </label>
+        <div class="muted">${autoStatusText}${autoEnabled && lastSyncAt && (autoStatus?.state === 'error' || isOffline || autoStatus?.state === 'offline') ? ` Last auto-import: ${new Date(lastSyncAt).toLocaleString()}.` : ''}</div>
+      </div>
+      ${importResult && html`<div class="ok-text">${importResult}</div>`}
+    </div>`}
+  </div>`;
+}
+
+function AccountConnections({ st, autoImportStatus }) {
+  const accounts = st.accounts || {};
+  const drafts = st.accountDrafts || {};
+  const onUpdated = settings => {
+    setState({ settings });
+    coachProfileChanged(settings);
+  };
+  return html`<div class="card">
+    <h2>Connected accounts</h2>
+    <p class="muted" style="margin-top:0">Connect a public Lichess or Chess.com username — no passwords, OAuth, or API keys. Only public profile metadata, ratings, and Lichess rating history are stored on this computer. Connecting does not automatically download games; use <b>Import games</b> or opt in to <b>Auto-import</b> per account.</p>
+    <${AccountCard} provider="lichess" label="Lichess" account=${accounts.lichess} draft=${drafts.lichess || ''} autoStatus=${autoImportStatus?.lichess} onUpdated=${onUpdated} />
+    <${AccountCard} provider="chesscom" label="Chess.com" account=${accounts.chesscom} draft=${drafts.chesscom || ''} autoStatus=${autoImportStatus?.chesscom} onUpdated=${onUpdated} />
+  </div>`;
+}
+
+// ---------------------------------------------------------------------------------------------
 // (The coach host and the backend can also bring over the data of Chess Coach 1.x and keep a Lichess token — legacy-*
 // requests, /api/legacy/import, settings.lichessToken — but no screen shows them.)
 
@@ -427,6 +627,8 @@ export function Settings() {
       </label>
       <small class="muted">The coach adapts its explanations to this. Changes apply to new coaching sessions. Stored on this computer.</small>
     </div>
+
+    <${AccountConnections} st=${st} autoImportStatus=${s.autoImportStatus} />
 
     <div class="card">
       <h2>Engine (Stockfish)</h2>
