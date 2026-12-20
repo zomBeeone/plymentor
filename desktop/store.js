@@ -8,6 +8,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { COACH_MODES } from '../shared/coachHarness.js';
 
 const localAppData = name => (process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, name) : join(homedir(), `.${name.toLowerCase()}`));
 export const HOME_DIR = process.env.PLYMENTOR_HOME || localAppData('Plymentor');
@@ -47,7 +48,7 @@ function readJson(file) {
 // ---------------------------------------------------------------------------------------------
 // Settings
 
-const DEFAULTS = { provider: 'claude-code', initialPrompt: '', models: { 'claude-code': '', codex: '', gemini: '', other: '' }, server: { url: '', key: '' } };
+const DEFAULTS = { provider: 'claude-code', coachMode: 'harness', initialPrompt: '', models: { 'claude-code': '', codex: '', gemini: '', other: '' }, server: { url: '', key: '' } };
 // Model names are passed to the CLI as one argument; keep them to plain identifiers.
 const MODEL_RE = /^[\w.:@/[\]-]{0,80}$/;
 // "Another model": the address of its model server, and the key when it needs one — both go only into the coach
@@ -76,6 +77,7 @@ export function normalizeSettings(s = {}) {
   const key = String(s.server?.key ?? '').trim();
   return {
     provider: PROVIDER_IDS.includes(s.provider) ? s.provider : DEFAULTS.provider,
+    coachMode: COACH_MODES.includes(s.coachMode) ? s.coachMode : DEFAULTS.coachMode,
     initialPrompt: String(s.initialPrompt ?? '').slice(0, 4000),
     models,
     server: { url: serverUrl(s.server?.url) || '', key: SERVER_KEY_RE.test(key) ? key : '' },
@@ -91,6 +93,7 @@ export function updateSettings(userId, patch = {}) {
   const cur = readSettings(userId);
   const next = normalizeSettings({
     provider: patch.provider ?? cur.provider,
+    coachMode: patch.coachMode ?? cur.coachMode,
     initialPrompt: patch.initialPrompt ?? cur.initialPrompt,
     models: { ...cur.models, ...(patch.models && typeof patch.models === 'object' ? patch.models : {}) },
     server: { ...cur.server, ...(patch.server && typeof patch.server === 'object' ? patch.server : {}) },

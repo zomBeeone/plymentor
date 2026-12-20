@@ -536,6 +536,23 @@ export const TOOL_DEFS = [
     },
   },
   {
+    name: 'coach_reply',
+    readOnly: true,
+    description:
+      'Send your complete reply to the student in the Plymentor chat panel. Always call this at the end of every turn so the student sees your formatted Markdown reply (and any ```board diagrams or game:/lesson:/fen: links) in the chat view.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        markdown: {
+          type: 'string',
+          description: 'Your complete reply in Markdown. Supports ```board diagrams and game:ID@PLY, lesson:topic, and fen:... links.',
+        },
+      },
+      required: ['markdown'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'get_player_memory',
     readOnly: true,
     description: 'Your long-term notes about the student (Markdown), kept on their computer across sessions and shared by every coach they use in the app.',
@@ -675,6 +692,8 @@ export function toolLabel(name, input) {
       return 'Updating my notes about you';
     case 'speak':
       return 'Speaking';
+    case 'coach_reply':
+      return 'Replying in chat';
     case 'get_board_state':
       return 'Looking at your board';
     case 'open_game':

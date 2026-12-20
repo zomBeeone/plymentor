@@ -11,6 +11,7 @@ import { PROVIDERS, isProvider, launchCommand, signedIn, windowsCommandLine } fr
 import { readSettings } from './store.js';
 import { VOICE_NOTICE, DEFAULT_INITIAL_PROMPT, buildCliInstructions } from '../shared/prompts.js';
 import { stripHidden } from '../shared/untrusted.js';
+import { appendBoundedChat } from '../shared/coachHarness.js';
 
 // node-pty is native: it is loaded from node_modules at run time (unpacked from app.asar in the packaged app).
 const require = createRequire(import.meta.url);
@@ -134,6 +135,16 @@ export class CoachSession {
     this.token = null; // the MCP bridge's secret for the running session
     this.modelServer = null; // the model server Claude Code talks to (ANTHROPIC_BASE_URL), when it is not Anthropic's
     this.contextChecked = false; // (whether that server gave its model context enough: once a session)
+    this.chatMessages = []; // bounded chat history for the harness view
+    this.chatSeq = 0;
+  }
+
+  addChatMessage(msg) {
+    const entry = { ...msg, id: ++this.chatSeq, ts: msg?.ts ?? Date.now() };
+    this.chatMessages = appendBoundedChat(this.chatMessages, entry);
+    const saved = this.chatMessages.at(-1);
+    if (saved) this.broadcast({ t: 'chat', message: saved });
+    return saved;
   }
 
   status() {
@@ -191,6 +202,7 @@ export class CoachSession {
       clearTimeout(timer);
       this.sendTo(ws, this.status());
       this.sendTo(ws, { t: 'snapshot', d: data || '' });
+      this.sendTo(ws, { t: 'chat-snapshot', messages: this.chatMessages });
       const q = ws.ccQueue;
       ws.ccQueue = null;
       for (const d of q) if (ws.readyState === 1) ws.send(d);
@@ -286,7 +298,9 @@ export class CoachSession {
     this.signInChecked = false;
     this.scheduleOffer();
     this.watchSignIn(gen);
+    this.chatMessages = [];
     this.broadcast({ t: 'reset' });
+    this.broadcast({ t: 'chat-reset' });
     this.setState('running');
     this.log(`${PROVIDERS[provider].label} started`);
     proc.onData(d => {
@@ -430,7 +444,7 @@ export class CoachSession {
   async startTraining() {
     if (this.state !== 'running' || !this.proc) {
       this.start();
-      return { sent: this.state === 'running', started: true };
+      return { sent: this.state === 'running' && !!this.proc, started: true };
     }
     if (this.signIn) {
       const gen = this.generation;
@@ -447,6 +461,7 @@ export class CoachSession {
     const sent = this.type(text);
     this.scheduleOffer();
     this.broadcast(this.status());
+    if (sent) this.addChatMessage({ role: 'system', text: 'Sent the startup prompt to the coach.', kind: 'task' });
     return { sent };
   }
 
@@ -520,21 +535,23 @@ export class CoachSession {
    * A request from an app button. ifIdle: only when the coach is free (automatic move comments).
    * Returns { sent, started?, queued?, reason? }.
    */
-  request(line, { ifIdle = false } = {}) {
+  request(line, { ifIdle = false, displayText } = {}) {
     line = oneLine(line);
     if (!line) return { sent: false, reason: 'empty' };
+    const shown = oneLine(displayText || line) || line;
+    const kind = line.startsWith('[App]') ? 'task' : 'chat';
     if (this.state !== 'running') {
       if (ifIdle) return { sent: false, reason: 'not_running' };
       this.start({ request: line });
-      return { sent: this.state === 'running', started: true };
+      const sent = this.state === 'running' && !!this.proc;
+      if (sent) this.addChatMessage({ role: 'user', text: shown, kind });
+      return { sent, started: true };
     }
-    if (this.pending) {
-      if (ifIdle) return { sent: false, reason: 'starting' };
-      this.pending = oneLine(`${this.pending} After that: ${line}`);
-      return { sent: true, queued: true };
-    }
+    if (this.pending) return { sent: false, reason: 'starting' };
     if (ifIdle && this.busy) return { sent: false, reason: 'busy' };
-    return { sent: this.type(line) };
+    const sent = this.type(line);
+    if (sent) this.addChatMessage({ role: 'user', text: shown, kind });
+    return { sent };
   }
 
   /**

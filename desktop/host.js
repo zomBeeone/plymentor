@@ -130,6 +130,13 @@ export class CoachHost {
     const errs = validate(def.input_schema, args);
     if (errs.length) return { content: `Invalid input for ${name}: ${errs.join('; ')}`, isError: true };
     this.log(`[tool] ${toolLabel(name, args)}`);
+    if (name === 'coach_reply') {
+      const markdown = String(args.markdown ?? '').trim();
+      if (!markdown) return { content: 'Reply markdown is empty.', isError: true };
+      session.addChatMessage?.({ role: 'assistant', text: markdown, provider: session.provider });
+      return { content: 'Reply delivered to the student in the chat view.', isError: false };
+    }
+    if (session.pages?.size) this.broadcastToUser(session, { t: 'tool-activity', name, label: toolLabel(name, args), ts: Date.now() });
     if (name === 'database_explorer' || name === 'get_database_game') return this.databaseTool(name, args);
     if (HOST_TOOLS.has(name)) {
       if (name === 'get_player_memory') return { content: readMemory(session.userId).trim() || '(No notes yet — this is a new student.)', isError: false };
@@ -197,7 +204,7 @@ export class CoachHost {
 
   requests() {
     return {
-      prompt: (s, m) => s.request(String(m.line || ''), { ifIdle: !!m.ifIdle }),
+      prompt: (s, m) => s.request(String(m.line || ''), { ifIdle: !!m.ifIdle, ...(m.displayText ? { displayText: String(m.displayText) } : {}) }),
       'start-training': s => s.startTraining(),
       restart: s => (s.start(), s.status()),
       stop: s => (s.stop(), s.status()),
@@ -327,7 +334,7 @@ export class CoachHost {
             protocol: COACH_PROTOCOL,
             version: APP_VERSION,
             windowsPty: WINDOWS_PTY,
-            providers: Object.fromEntries(Object.entries(PROVIDERS).map(([id, p]) => [id, { label: p.label, name: p.name, product: p.product, account: p.account }])),
+            providers: Object.fromEntries(Object.entries(PROVIDERS).map(([id, p]) => [id, { label: p.label, name: p.name, product: p.product, account: p.account, harness: !!p.harness }])),
             settings: readSettings(userId),
             defaultInitialPrompt: DEFAULT_INITIAL_PROMPT,
             home: HOME_DIR,

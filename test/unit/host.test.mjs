@@ -115,6 +115,48 @@ const req = (ws, type, data = {}) => {
   return waitMsg(ws, m => m.t === 'reply' && m.id === id && !m.event, 30000);
 };
 
+test('requests received while the startup prompt is pending are rejected without inventing extra chat turns', () => {
+  const session = new terminal.CoachSession({ userId: USER, port: {}, mcpScript: MCP_SCRIPT });
+  session.state = 'running';
+  session.pending = 'initial coach prompt';
+  assert.deepEqual(session.request('follow-up request'), { sent: false, reason: 'starting' });
+  assert.equal(session.pending, 'initial coach prompt');
+  assert.deepEqual(session.chatMessages, []);
+});
+
+test('idle-only chat requests are rejected while normal app requests preserve CLI input behavior', () => {
+  const session = new terminal.CoachSession({ userId: USER, port: {}, mcpScript: MCP_SCRIPT });
+  session.state = 'running';
+  session.proc = {};
+  let typed = 0;
+  session.type = () => { typed++; return true; };
+  assert.deepEqual(session.request('first question'), { sent: true });
+  session.busy = true;
+  assert.deepEqual(session.request('automatic move comment', { ifIdle: true }), { sent: false, reason: 'busy' });
+  assert.deepEqual(session.request('[App] set the current board'), { sent: true });
+  assert.equal(typed, 2);
+  assert.deepEqual(session.chatMessages.filter(m => m.role === 'user').map(m => m.text), ['first question', '(App) set the current board']);
+});
+
+test('a request is not logged as sent if startup returns without a running process', () => {
+  const session = new terminal.CoachSession({ userId: USER, port: {}, mcpScript: MCP_SCRIPT });
+  session.start = () => { session.state = 'running'; session.proc = null; };
+  assert.deepEqual(session.request('question'), { sent: false, started: true });
+  assert.deepEqual(session.chatMessages, []);
+});
+
+test('startTraining transcript says the startup prompt was sent, not that a response already began', async () => {
+  const session = new terminal.CoachSession({ userId: USER, port: {}, mcpScript: MCP_SCRIPT });
+  session.state = 'running';
+  session.proc = {};
+  session.firstPrompt = 'hello coach';
+  session.type = () => true;
+  const result = await session.startTraining();
+  assert.deepEqual(result, { sent: true });
+  assert.equal(session.chatMessages.at(-1)?.text, 'Sent the startup prompt to the coach.');
+  session.kill();
+});
+
 test('the MCP bridge checks the Host header (DNS rebinding) and answers nothing else', async () => {
   assert.equal((await http('/', { host: `evil.example:${PORT}` })).status, 403);
   assert.equal((await http('/', { host: `127.0.0.1.evil.example:${PORT}` })).status, 403);
@@ -148,7 +190,7 @@ test('a page connects: welcome, the coach starts with the fake program, tools li
   assert.equal(welcome.settings.provider, 'claude-code');
   assert.equal(welcome.home, home);
   await waitMsg(ws, m => m.t === 'status' && m.state === 'running');
-  await waitTerm(ws, /tools: 36/);
+  await waitTerm(ws, /tools: 37/);
   const mcpJson = JSON.parse(readFileSync(join(home, 'coach-workspace', USER, 'claude-code', 'mcp.json'), 'utf8'));
   const server = mcpJson.mcpServers.plymentor;
   token = server.env.PLYMENTOR_TOKEN;
@@ -173,7 +215,10 @@ test('the coach’s tool calls go to the page; the notes stay with the host', as
   // the bridge itself, with the secret
   const auth = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
   const list = JSON.parse((await http('/agent/tools', { headers: auth })).body);
-  assert.equal(list.tools.length, 36);
+  assert.equal(list.tools.length, 37);
+  const replyRes = JSON.parse((await http('/agent/tools/coach_reply', { method: 'POST', headers: auth, body: JSON.stringify({ arguments: { markdown: '**Test** reply' } }) })).body);
+  assert.equal(replyRes.isError, false);
+  await waitMsg(ws, m => m.t === 'chat' && m.message?.role === 'assistant' && m.message?.text === '**Test** reply');
   const bad = JSON.parse((await http('/agent/tools/analyze_position', { method: 'POST', headers: auth, body: JSON.stringify({ arguments: { fen: 1 } }) })).body);
   assert.equal(bad.isError, true, 'invalid input never reaches the page');
   const unknown = JSON.parse((await http('/agent/tools/rm_rf', { method: 'POST', headers: auth, body: '{}' })).body);
