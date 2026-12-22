@@ -421,10 +421,10 @@ export function launchCommand(id, { userId, port, token, instructions, model, mc
       '--no-alt-screen', // inline mode: the conversation stays in the scrollback
       '-s',
       'read-only',
-      // Codex asks the student before any command but the simplest read-only ones ("on-request" let the model run
-      // commands on its own; a crafted game could talk it into one). The chess tools need no approval (below).
-      '-a',
-      'untrusted',
+      // Read-only sandbox with on-request approval: Codex asks the student before running commands, while the
+      // Plymentor chess MCP tools are pre-approved below.
+      '-c',
+      'approval_policy="on-request"',
       '-c',
       `${key}.command=${toml(mcp.command)}`,
       '-c',
@@ -436,7 +436,7 @@ export function launchCommand(id, { userId, port, token, instructions, model, mc
       `${key}.tool_timeout_sec=300`,
       '-c',
       `${key}.default_tools_approval_mode="approve"`,
-      ...(model ? ['-m', model] : []),
+      ...(model ? ['-m', model.toLowerCase()] : []),
     ];
   } else {
     // Antigravity CLI: the instructions in the workspace (AGENTS.md); the MCP server, the permissions and display
