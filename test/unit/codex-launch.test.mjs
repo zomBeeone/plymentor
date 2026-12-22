@@ -68,3 +68,18 @@ test('codex launch uses read-only sandbox, on-request approval, and retains plym
   assert.ok(hasFlagPair(args, '-c', 'mcp_servers.plymentor.default_tools_approval_mode="approve"'));
   assert.ok(!args.includes('-m'), 'omits -m when no model is selected');
 });
+
+test('codex launch converts a display-case model name to its lowercase CLI identifier', () => {
+  const cmd = cli.launchCommand('codex', {
+    userId: USER,
+    port: 4321,
+    token: 'a'.repeat(48),
+    instructions: '# test',
+    model: 'GPT-6-Luna',
+    mcpScript: MCP_SCRIPT,
+  });
+
+  const modelAt = cmd.args.indexOf('-m');
+  assert.notEqual(modelAt, -1, 'passes the configured model');
+  assert.equal(cmd.args[modelAt + 1], 'gpt-6-luna', 'passes the CLI model identifier, not the display label');
+});

@@ -436,7 +436,7 @@ export function launchCommand(id, { userId, port, token, instructions, model, mc
       `${key}.tool_timeout_sec=300`,
       '-c',
       `${key}.default_tools_approval_mode="approve"`,
-      ...(model ? ['-m', model] : []),
+      ...(model ? ['-m', model.toLowerCase()] : []),
     ];
   } else {
     // Antigravity CLI: the instructions in the workspace (AGENTS.md); the MCP server, the permissions and display

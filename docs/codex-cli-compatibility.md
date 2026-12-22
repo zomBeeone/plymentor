@@ -2,7 +2,7 @@
 
 ## Root Cause
 
-Current OpenAI Codex CLI releases reject the legacy `-a untrusted` CLI argument as an unexpected argument, preventing Plymentor from launching Codex coach sessions.
+Current OpenAI Codex CLI releases reject the legacy `-a untrusted` CLI argument as an unexpected argument, preventing Plymentor from launching Codex coach sessions. In addition, Plymentor previously forwarded the model setting exactly as typed. A display label such as `GPT-6-Luna` was therefore passed as-is, while Codex's `/model` picker selects the lowercase model identifier `gpt-6-luna`; Codex rejected the display-case value for the ChatGPT account.
 
 ## Compatibility Fix
 
@@ -17,7 +17,7 @@ All other Codex launch arguments remain unchanged:
 - `--no-alt-screen` for inline scrollback output
 - `-s read-only` for the read-only sandbox
 - `mcp_servers.plymentor.*` settings (`command`, `args`, `env`, `startup_timeout_sec=30`, `tool_timeout_sec=300`, and `default_tools_approval_mode="approve"`)
-- Optional `-m <model>` when a model is configured
+- Optional `-m <model>` when a model is configured; Codex model names are normalized to lowercase CLI identifiers (for example, `GPT-6-Luna` → `gpt-6-luna`).
 
 ## Security Posture
 
