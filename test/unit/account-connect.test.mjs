@@ -384,6 +384,29 @@ test('importFromLichess: supports since bound and caps max at 1000', async () =>
   assert.equal(secondParams.get('since'), '1700000500000', 'passes since timestamp');
 });
 
+test('autoImport: force-on-open imports enabled accounts even when the periodic interval has not elapsed', async () => {
+  const now = 1_700_000_000_000;
+  const calls = [];
+  await runAutoImportCycle({
+    settings: {
+      accounts: {
+        lichess: { username: 'Alice_99', autoImport: { enabled: true, lastSyncAt: now - 1000 } },
+        chesscom: null,
+      },
+    },
+    now,
+    force: true,
+    isOnline: () => true,
+    postImpl: async (url, body) => {
+      calls.push([url, body]);
+      return url === '/api/games/import-online' ? { imported: 0, duplicates: 0 } : {};
+    },
+  });
+
+  assert.deepEqual(calls.map(([url]) => url), ['/api/games/import-online', '/api/accounts/auto-import/sync']);
+  assert.deepEqual(calls[0][1], { site: 'lichess', username: 'Alice_99', max: 1000, since: now - 1000 });
+});
+
 test('autoImport helper: 6-hour interval/due selection, per-provider request bounds, offline & failure handling', async () => {
   assert.equal(AUTO_IMPORT_INTERVAL_MS, 6 * 60 * 60 * 1000);
   const now = 1_700_000_000_000;

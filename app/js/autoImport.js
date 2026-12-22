@@ -32,6 +32,7 @@ export async function runAutoImportCycle({
   onSettings,
   onGamesChanged,
   onStatus,
+  force = false,
 }) {
   const accounts = settings?.accounts || {};
   if (!isOnline()) {
@@ -45,7 +46,8 @@ export async function runAutoImportCycle({
 
   for (const provider of ['lichess', 'chesscom']) {
     const account = accounts[provider];
-    if (!isAutoImportDue(account, now)) continue;
+    if (!account?.username || !account.autoImport?.enabled) continue;
+    if (!force && !isAutoImportDue(account, now)) continue;
     onStatus?.(provider, { state: 'syncing', at: now });
     try {
       const req = buildAutoImportRequest(provider, account);

@@ -165,13 +165,14 @@ async function boot() {
   render(html`<${App} />`, document.getElementById('app'));
 
   let autoImportRunning = false;
-  const triggerAutoImport = async () => {
+  const triggerAutoImport = async ({ force = false } = {}) => {
     if (autoImportRunning || !state.settings) return;
     autoImportRunning = true;
     try {
       await runAutoImportCycle({
         settings: state.settings,
         postImpl: post,
+        force,
         onSettings: next => setState({ settings: next }),
         onGamesChanged: res => {
           window.dispatchEvent(new Event('cc:games-changed'));
@@ -184,9 +185,9 @@ async function boot() {
       autoImportRunning = false;
     }
   };
-  triggerAutoImport();
+  triggerAutoImport({ force: true });
   setInterval(triggerAutoImport, AUTO_IMPORT_CHECK_MS);
-  window.addEventListener('online', triggerAutoImport);
+  window.addEventListener('online', () => triggerAutoImport({ force: true }));
   window.addEventListener('offline', () => {
     const accounts = state.settings?.accounts || {};
     for (const provider of ['lichess', 'chesscom']) {
