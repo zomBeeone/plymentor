@@ -409,6 +409,40 @@ function readingVoice(lang) {
   return browserVoices(lang, all)[0] || chosen || null;
 }
 
+const TRANSFORMERS_CACHE = 'transformers-cache';
+const NATURAL_MODEL_URLS = [
+  'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model.onnx',
+  'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model_quantized.onnx',
+];
+
+async function hasCachedNaturalVoice(cacheStorage = globalThis.caches) {
+  if (!cacheStorage || typeof cacheStorage.open !== 'function') return false;
+  try {
+    const cache = await cacheStorage.open(TRANSFORMERS_CACHE);
+    if (!cache || typeof cache.match !== 'function') return false;
+    for (const url of NATURAL_MODEL_URLS) {
+      const match = await cache.match(url);
+      if (match && match.ok !== false) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/** Restores voice.naturalDownloaded when an exact usable ONNX model already exists in CacheStorage. */
+export async function reconcileNaturalVoice({ cacheStorage = globalThis.caches, postImpl = post } = {}) {
+  if (!state.settings?.voice || state.settings.voice.naturalDownloaded) return false;
+  if (!(await hasCachedNaturalVoice(cacheStorage))) return false;
+  try {
+    const settings = await postImpl('/api/settings', { voice: { naturalDownloaded: true } });
+    if (settings) setState({ settings });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Once per app start: sound may play after the first click (if it had to wait), and the system's voice list loads. */
 export function initVoice() {
   const unlock = () => {
@@ -422,7 +456,15 @@ export function initVoice() {
     /* no speech synthesis */
   }
   // load the natural voice in the background when it will be used, so the first sentence is not delayed
-  if (state.settings?.voice?.enabled && voiceEngine() === 'natural') voiceWorker().postMessage({ type: 'load' });
+  if (state.settings?.voice?.enabled && voiceEngine() === 'natural') {
+    voiceWorker().postMessage({ type: 'load' });
+  } else if (!state.settings?.voice?.naturalDownloaded) {
+    reconcileNaturalVoice().then(restored => {
+      if (restored && state.settings?.voice?.enabled && voiceEngine() === 'natural') {
+        voiceWorker().postMessage({ type: 'load' });
+      }
+    });
+  }
 }
 
 /** Switches the coach's voice on or off (Settings, the 🔊 button in the coach panel). */

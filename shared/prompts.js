@@ -5,11 +5,22 @@
 //   line without control characters before typing it.
 import { stripHidden, untrustedText } from './untrusted.js';
 
-function profileText(profile = {}) {
+function profileText(profile = {}, accounts = {}) {
   const usernames = Array.isArray(profile.usernames) ? profile.usernames.slice(0, 20) : [];
+  const acctLine = (key, label) => {
+    const a = accounts?.[key];
+    if (!a?.username) return null;
+    const top = (a.ratings || [])
+      .slice(0, 4)
+      .map(r => `${clip(untrustedText(r.perf), 20)} ${r.rating}`)
+      .join(', ');
+    return `Connected ${label}: ${clip(untrustedText(a.username), 40)}${top ? ` (${top})` : ''}`;
+  };
   return [
     profile.name ? `Name: ${clip(profile.name, 80)}` : null,
     usernames.length ? `Online usernames (their side in imported games): ${usernames.map(u => clip(u, 40)).join(', ')}` : null,
+    acctLine('lichess', 'Lichess'),
+    acctLine('chesscom', 'Chess.com'),
     profile.rating ? `Approximate rating: ${clip(profile.rating, 60)}` : 'Rating: unknown — infer the level from their games and questions.',
     profile.goals ? `Goals: ${clip(profile.goals, 600)}` : null,
   ]
@@ -66,7 +77,7 @@ export const VOICE_NOTICE = on =>
  * Standing instructions for Claude Code, Codex and Antigravity CLI.
  * s: { language, profile, voiceOn }
  */
-export function buildCliInstructions({ language, profile, voiceOn } = {}) {
+export function buildCliInstructions({ language, profile, accounts, voiceOn } = {}) {
   const lang = clip(language || 'English', 40) || 'English';
   return `# Plymentor
 
@@ -81,6 +92,7 @@ ${ROLE}
 - opening_info, search_openings: opening names (lichess open database), book moves, the student's results, master games when available.
 - database_explorer, get_database_game: what was played in a position in the student's game database (a Scid 5 database they added, often millions of master and over-the-board games), with results, average ratings and the strongest games — and any of those games in full.
 - search_games, get_game, find_mistakes, get_player_stats: the student's imported games and their engine analysis.
+- get_account_profile: the student's connected public Lichess / Chess.com accounts (usernames, current/best ratings, and Lichess rating history).
 - analyze_games, get_analysis_status: run Stockfish over the student's games (their newest unanalysed games, or the ones you pick), so that the tools above have evaluations, judgements and accuracy for them — whenever games you need are not analysed yet. A few seconds per game; tell the student before analysing more than about 20 games.
 - set_board: puts a position on the student's board — with arrows, highlights, a caption and a line to step through — or asks them to find a move there (ask_move; their answer arrives as a message like "My answer: 23. Rxe6"). The terminal cannot show diagrams, so use set_board for every position you want the student to look at. To show an opening or a position from one, give its moves from the initial position as moves_from_start: the board plays them out move by move, so the student sees how the position arises and can step back through it.
 - make_move: plays your move on the student's board, from the position they see — your reply whenever you play a game, an exercise or a lesson position out with them (with ask_move when they answer with a move). Never write a FEN to make a move: make_move keeps the game and the student's side of the board.
@@ -111,7 +123,7 @@ ${voiceRules(!!voiceOn)}
 - The student plays on the app's board, not in the terminal; get_board_state tells you where they are.
 
 # The student
-${profileText(profile)}
+${profileText(profile, accounts)}
 `;
 }
 

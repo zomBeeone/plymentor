@@ -421,10 +421,10 @@ export function launchCommand(id, { userId, port, token, instructions, model, mc
       '--no-alt-screen', // inline mode: the conversation stays in the scrollback
       '-s',
       'read-only',
-      // Codex asks the student before any command but the simplest read-only ones ("on-request" let the model run
-      // commands on its own; a crafted game could talk it into one). The chess tools need no approval (below).
-      '-a',
-      'untrusted',
+      // Codex asks the student when approval is needed (supported by codex-cli 0.153.4; "untrusted" was removed).
+      // The chess tools need no approval (below).
+      '-c',
+      'approval_policy="on-request"',
       '-c',
       `${key}.command=${toml(mcp.command)}`,
       '-c',

@@ -148,7 +148,7 @@ test('a page connects: welcome, the coach starts with the fake program, tools li
   assert.equal(welcome.settings.provider, 'claude-code');
   assert.equal(welcome.home, home);
   await waitMsg(ws, m => m.t === 'status' && m.state === 'running');
-  await waitTerm(ws, /tools: 36/);
+  await waitTerm(ws, /tools: 37/);
   const mcpJson = JSON.parse(readFileSync(join(home, 'coach-workspace', USER, 'claude-code', 'mcp.json'), 'utf8'));
   const server = mcpJson.mcpServers.plymentor;
   token = server.env.PLYMENTOR_TOKEN;
@@ -173,7 +173,7 @@ test('the coach’s tool calls go to the page; the notes stay with the host', as
   // the bridge itself, with the secret
   const auth = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
   const list = JSON.parse((await http('/agent/tools', { headers: auth })).body);
-  assert.equal(list.tools.length, 36);
+  assert.equal(list.tools.length, 37);
   const bad = JSON.parse((await http('/agent/tools/analyze_position', { method: 'POST', headers: auth, body: JSON.stringify({ arguments: { fen: 1 } }) })).body);
   assert.equal(bad.isError, true, 'invalid input never reaches the page');
   const unknown = JSON.parse((await http('/agent/tools/rm_rf', { method: 'POST', headers: auth, body: '{}' })).body);
@@ -436,7 +436,8 @@ test('each coach starts with the plymentor MCP server and only its tools', () =>
     assert.match(codex, /mcp_servers\.plymentor\.command=/);
     assert.match(codex, /mcp_servers\.plymentor\.env\.PLYMENTOR_TOKEN="a{48}"/);
     assert.match(codex, /-s read-only/);
-    assert.match(codex, /-a untrusted/, 'Codex asks before commands');
+    assert.match(codex, /-c approval_policy="on-request"/, 'Codex asks before commands');
+    assert.doesNotMatch(codex, /(?:^|\s)-a(?:\s|$)/, 'Codex does not pass removed -a flag');
     const agy = cli.launchCommand('gemini', opts);
     const agyHome = agy.env.USERPROFILE;
     assert.ok(JSON.parse(readFileSync(join(agyHome, '.gemini', 'config', 'mcp_config.json'), 'utf8')).mcpServers.plymentor);
