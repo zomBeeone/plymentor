@@ -20,7 +20,7 @@ import {
   onCoachUi,
 } from '../coachTerm.js';
 import { setVoiceEnabled } from '../voice.js';
-import { resolveCoachView, canSendHarnessInput, CHAT_FALLBACK_HINT } from '../../../shared/coachHarness.js';
+import { resolveCoachView, canSendHarnessInput } from '../../../shared/coachHarness.js';
 import { CoachVoice } from './CoachVoice.js';
 import { Markdown } from './Markdown.js';
 import { defaultLinkHandler } from './coachHandle.js';
@@ -258,7 +258,6 @@ export function TerminalCoach(props) {
             <button class="btn primary small" disabled=${harnessInputDisabled || !draft.trim()} onClick=${sendDraft}>Send</button>
           </div>
         </div>`}
-        ${effectiveMode === 'harness' && html`<div class="muted">${CHAT_FALLBACK_HINT}</div>`}
         ${quick.length
           ? html`<div class="quick">${quick.map(
               q =>

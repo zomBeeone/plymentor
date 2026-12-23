@@ -126,10 +126,44 @@ test('normalizeChatSnapshot bounds, sanitizes, and drops malformed entries while
   assert.ok(totalChars <= MAX_CHAT_TOTAL_CHARS, `totalChars ${totalChars} <= ${MAX_CHAT_TOTAL_CHARS}`);
 });
 
-test('the harness tells students to switch to CLI output if a formatted reply is missing', async () => {
-  const { CHAT_FALLBACK_HINT } = await import('../../shared/coachHarness.js');
-  assert.match(String(CHAT_FALLBACK_HINT), /switch to CLI/i);
-  assert.match(String(CHAT_FALLBACK_HINT), /raw output/i);
+test('codex assistant replies and user messages are preserved with safe role handling', async () => {
+  if (!globalThis.document) globalThis.document = { hidden: false, addEventListener: () => {} };
+  if (!globalThis.window) globalThis.window = { addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => {} };
+  const harness = await import('../../shared/coachHarness.js');
+  assert.equal('CHAT_FALLBACK_HINT' in harness, false);
+
+  const coachTerm = await import('../../app/js/coachTerm.js');
+  const { state } = await import('../../app/js/store.js');
+
+  coachTerm.handleCoachMessage({ t: 'chat-reset' });
+  coachTerm.handleCoachMessage({
+    t: 'chat',
+    message: { id: 1, role: 'user', text: 'What is the plan here?', ts: 1000 },
+  });
+  coachTerm.handleCoachMessage({
+    t: 'chat',
+    message: { id: 2, role: 'assistant', text: 'Control the d-file with **Rd1**.', provider: 'codex', ts: 1001 },
+  });
+  coachTerm.handleCoachMessage({
+    t: 'chat',
+    message: { id: 3, role: 'unknown-role', text: 'Fallback role check', ts: 1002 },
+  });
+
+  assert.equal(state.coachChat.length, 3);
+  assert.equal(state.coachChat[0].role, 'user');
+  assert.equal(state.coachChat[1].role, 'assistant');
+  assert.equal(state.coachChat[1].provider, 'codex');
+  assert.equal(state.coachChat[1].text, 'Control the d-file with **Rd1**.');
+  assert.equal(state.coachChat[2].role, 'user');
+});
+
+test('buildCliInstructions includes the mandatory coach_reply rule', async () => {
+  const { buildCliInstructions } = await import('../../shared/prompts.js');
+  const instructions = buildCliInstructions({ language: 'English', profile: {}, voiceOn: false });
+  assert.match(instructions, /before ending every response/i);
+  assert.match(instructions, /coach_reply/);
+  assert.match(instructions, /brief answers and follow-ups/i);
+  assert.match(instructions, /do not rely on plain terminal text in Chat mode/i);
 });
 
 test('harness input is disabled while the coach is busy or still starting', async () => {

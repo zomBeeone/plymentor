@@ -57,8 +57,6 @@ export function normalizeChatSnapshot(messages) {
   return list;
 }
 
-export const CHAT_FALLBACK_HINT = 'If a formatted reply is missing, switch to CLI to inspect the raw output.';
-
 export function canSendHarnessInput({ cantAsk = false, busy = false, starting = false } = {}) {
   return !cantAsk && !busy && !starting;
 }
