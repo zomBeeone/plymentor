@@ -346,10 +346,12 @@ body.resizing-y { cursor: row-resize; }
 .panel.coach { height: 100%; }
 .panel.coach .panel-head { gap: 6px; }
 .coach-title { font-weight: 600; color: var(--strong); min-width: 0; }
-.coach-msgs { padding: 12px 14px; display: flex; flex-direction: column; gap: 14px; }
-.msg.user { align-self: flex-end; max-width: 86%; background: #2c4a6b; color: #f1f5fa; border-radius: 12px 12px 3px 12px; padding: 8px 12px; white-space: pre-wrap; }
-.msg.coach { align-self: stretch; color: var(--text); }
-.msg.coach .who { font-size: 11.5px; font-weight: 700; color: var(--accent-hi); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 4px; display: flex; gap: 6px; align-items: center; }
+.coach-msgs { width: 100%; max-width: 72ch; margin: 0 auto; box-sizing: border-box; padding: 14px 16px; display: flex; flex-direction: column; gap: 16px; line-height: 1.5; }
+.msg.user { align-self: flex-end; max-width: 86%; background: #2c4a6b; color: #f1f5fa; border-radius: 12px 12px 3px 12px; padding: 9px 13px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.msg.coach { align-self: stretch; color: var(--text); line-height: 1.52; }
+.msg.coach + .msg.coach { padding-top: 12px; border-top: 1px solid rgb(255 255 255 / 0.06); }
+.msg.coach .md > :last-child { margin-bottom: 0; }
+.msg.coach .who { font-size: 11.5px; font-weight: 700; color: var(--accent-hi); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 5px; display: flex; gap: 6px; align-items: center; }
 .msg.note { font-size: 13px; border-left: 3px solid var(--accent); padding: 6px 10px; background: #23251f; border-radius: 0 6px 6px 0; }
 .msg.note .who { color: #a4c97a; }
 .msg.error { color: #ffb4b4; background: #3a2222; border-radius: 8px; padding: 8px 12px; font-size: 13px; }
@@ -374,6 +376,14 @@ body.resizing-y { cursor: row-resize; }
 
 /* terminal coach (Claude Code / Codex / Antigravity CLI) */
 .term-coach .panel-head .pill { flex: none; }
+.coach-mode-toggle { display: inline-flex; flex: none; background: var(--bg2); border: 1px solid var(--border); border-radius: 7px; padding: 2px; gap: 2px; }
+.coach-mode-toggle .btn { border: 0; border-radius: 5px; padding: 2px 8px; font-size: 11.5px; line-height: 1.3; }
+.coach-mode-toggle .btn.active { background: var(--panel3); color: var(--strong); font-weight: 600; }
+.coach-fallback-banner { flex: none; padding: 6px 10px; font-size: 12px; line-height: 1.35; color: #f5d284; background: #2d2619; border-bottom: 1px solid #4c3d22; }
+.harness-wrap { position: relative; flex: 1 1 auto; min-height: 120px; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); }
+.harness-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.harness-compose { display: flex; flex-direction: column; gap: 6px; }
+.harness-compose-actions { display: flex; justify-content: flex-end; gap: 6px; align-items: center; }
 .voice-toggle { flex: none; font-size: 13px; line-height: 1; }
 .voice-toggle.on { background: rgb(98 153 36 / 0.22); border-color: rgb(98 153 36 / 0.55); }
 .voice-toggle.speaking { animation: speaking 0.9s ease-in-out infinite alternate; }
@@ -694,7 +704,8 @@ body.start-page { overflow: auto; min-height: 100%; display: flex; align-items: 
 .tab-busy { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--accent-hi); vertical-align: 1px; animation: tab-busy 0.9s ease-in-out infinite alternate; }
 @keyframes tab-busy { from { opacity: 0.35; } to { opacity: 1; } }
 .term-coach.small .coach-input { padding: 6px 8px; gap: 5px; }
-.term-coach.small .term-wrap { min-height: 90px; }
+.term-coach.small .term-wrap, .term-coach.small .harness-wrap { min-height: 90px; }
+.term-coach.small .coach-input textarea { min-height: 36px; }
 .book-controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .book-controls .btn.icon { min-width: 36px; justify-content: center; }
 .book-play { min-width: 96px; justify-content: center; }

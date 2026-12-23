@@ -33,6 +33,7 @@ export const PROVIDERS = {
     bin: 'claude',
     env: 'PLYMENTOR_CLAUDE_PATH',
     account: 'your Claude Pro or Max subscription',
+    harness: true,
     installer: { win: 'irm https://claude.ai/install.ps1 | iex', unix: 'curl -fsSL https://claude.ai/install.sh | bash' },
   },
   codex: {
@@ -43,6 +44,7 @@ export const PROVIDERS = {
     bin: 'codex',
     env: 'PLYMENTOR_CODEX_PATH',
     account: 'your ChatGPT Plus or Pro subscription',
+    harness: true,
     installer: { win: 'irm https://chatgpt.com/codex/install.ps1 | iex', unix: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh' },
     installerEnv: { CODEX_NON_INTERACTIVE: '1' }, // no "Start Codex now?" question
   },
@@ -55,6 +57,7 @@ export const PROVIDERS = {
     env: 'PLYMENTOR_AGY_PATH',
     account: 'your Google account',
     workspace: 'antigravity',
+    harness: true,
     installer: { win: 'irm https://antigravity.google/cli/install.ps1 | iex', unix: 'curl -fsSL https://antigravity.google/cli/install.sh | bash' },
     update: ['update'],
   },
@@ -69,6 +72,7 @@ export const PROVIDERS = {
     env: 'PLYMENTOR_CLAUDE_PATH',
     account: 'the model server you chose',
     workspace: 'other-model',
+    harness: true,
     installer: { win: 'irm https://claude.ai/install.ps1 | iex', unix: 'curl -fsSL https://claude.ai/install.sh | bash' },
   },
 };
@@ -421,10 +425,10 @@ export function launchCommand(id, { userId, port, token, instructions, model, mc
       '--no-alt-screen', // inline mode: the conversation stays in the scrollback
       '-s',
       'read-only',
-      // Codex asks the student before any command but the simplest read-only ones ("on-request" let the model run
-      // commands on its own; a crafted game could talk it into one). The chess tools need no approval (below).
-      '-a',
-      'untrusted',
+      // Codex asks the student before running commands ("on-request" is the supported approval policy;
+      // "untrusted" was removed in Codex 0.180). The chess tools need no approval (below).
+      '-c',
+      'approval_policy="on-request"',
       '-c',
       `${key}.command=${toml(mcp.command)}`,
       '-c',
