@@ -235,6 +235,16 @@ test('coachTerm bounds and sanitizes oversized/invalid chat-snapshot messages', 
   assert.deepEqual(state.coachChat, []);
 });
 
+test('a diagram in a reply keeps its caption, orientation, arrows and highlights', async () => {
+  if (!globalThis.document) globalThis.document = { hidden: false, addEventListener: () => {} };
+  if (!globalThis.window) globalThis.window = { addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => {} };
+  const { parseDiagram } = await import('../../app/js/components/Markdown.js');
+  const d = parseDiagram('fen: rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1\narrows: e7e5 g\nhighlight: e4 d4\ncaption: After 1. e4\norientation: white');
+  assert.equal(d.caption, 'After 1. e4');
+  assert.equal(d.orientation, 'white');
+  assert.equal(d.shapes.length, 3);
+});
+
 test('TerminalCoach module imports cleanly and exposes TerminalCoach component', async () => {
   if (!globalThis.document) globalThis.document = { hidden: false, addEventListener: () => {} };
   if (!globalThis.window) globalThis.window = { addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => {} };

@@ -295,6 +295,7 @@ async function main() {
     await write('Please answer in the chat');
     await page.waitFor(`document.querySelector('.msg.coach .md strong')?.innerText === '1. e4'`, { timeout: 15000, what: 'the formatted reply' });
     await page.waitFor(`document.querySelectorAll('.msg.coach .diagram cg-board piece').length === 32`, { what: 'the diagram' });
+    assert((await text(page, '.msg.coach .diagram .cap')) === 'After 1. e4', 'the diagram’s caption');
     assert((await text(page, '.msg.user')) === 'Please answer in the chat', 'the student’s words, without the app’s notice');
     await page.screenshot(join(TMP, 'chat-view.png')).catch(() => {});
     await write('Forget the chat once');
@@ -1402,13 +1403,23 @@ async function main() {
     await page.click('.book-side .tab', 'Coach');
     await page.waitFor(`document.querySelector('.book-side .term-coach .xterm-rows') && !document.querySelector('.book-side .book-engine')`, { what: 'the coach’s panel' });
     const head = await page.eval(`[...document.querySelector('.book-side .term-coach .panel-head').querySelectorAll('button')].map(b => b.textContent.trim()).join()`);
-    assert(head === 'Moves,Coach', `its head: ${head}`);
+    assert(head === 'Moves,Coach,Chat,CLI', `its head: ${head}`);
     assert(/tokens or credits/.test(await page.eval(`document.querySelector('.book-side .coach-disclaimer').innerText`)), 'the disclaimer');
     // the reading pauses when the student goes to ask
     await page.click('.book-play');
     await page.waitFor(`document.querySelector('.book-play').innerText.includes('Pause')`, { what: 'the reading' });
     await page.eval(`(document.querySelector('.book-side .term-box').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), true)`);
     await page.waitFor(`!document.querySelector('.book-play').innerText.includes('Pause')`, { what: 'the reading paused' });
+    // the same in the chat view
+    await page.click('.book-side .coach-mode-toggle button', 'Chat');
+    await page.waitFor(`document.querySelector('.book-side .harness-compose textarea')`, { what: 'the chat view under the board' });
+    await page.click('.book-play');
+    await page.waitFor(`document.querySelector('.book-play').innerText.includes('Pause')`, { what: 'the reading again' });
+    await page.eval(`(document.querySelector('.book-side .harness-compose textarea').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), true)`);
+    await page.waitFor(`!document.querySelector('.book-play').innerText.includes('Pause')`, { what: 'the reading paused by the chat view' });
+    await page.screenshot(join(TMP, 'chat-book.png')).catch(() => {});
+    await page.click('.book-side .coach-mode-toggle button', 'CLI');
+    await page.waitFor(`document.querySelector('.book-side .term-coach .xterm-rows')`, { what: 'the terminal under the board' });
     await page.click('.book-side .quick .btn', 'Explain this page');
     await page.waitFor(`/explained: page \\d+ read/.test(document.querySelector('.xterm-rows')?.innerText || '')`, { timeout: 20000, what: 'the page explained' });
     // a position the coach shows, with its question: the student's move is its answer, its reply goes on from it

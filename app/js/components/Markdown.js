@@ -60,9 +60,10 @@ export function parseDiagram(spec) {
         const mm = /([a-h][1-8])\s*-?\s*([a-h][1-8])?\s*([grby])?/i.exec(a.trim());
         if (mm) d.shapes.push({ orig: mm[1].toLowerCase(), dest: mm[2]?.toLowerCase(), brush: BRUSH[(mm[3] || 'g').toLowerCase()] });
       }
-    else if (key === 'highlight' || key === 'highlights')
+    else if (key === 'highlight' || key === 'highlights') {
+      // (braces: without them the next "else" belongs to this "if", and captions and orientations were never read)
       for (const sq of val.split(/[\s,]+/)) if (/^[a-h][1-8]$/i.test(sq)) d.shapes.push({ orig: sq.toLowerCase(), brush: 'yellow' });
-    else if (key === 'caption') d.caption = val;
+    } else if (key === 'caption') d.caption = val;
     else if (key === 'orientation' || key === 'flip') d.orientation = /black|true|yes/i.test(val) ? 'black' : 'white';
   }
   const pos = d.fen && tryPos(d.fen);
