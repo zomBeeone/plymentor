@@ -150,6 +150,7 @@ export class CoachSession {
   setChatMode(on) {
     this.chatMode = !!on;
     this.settled();
+    if (!on && this.voiceOn !== this.voiceTold) this.setVoice(this.voiceOn); // (switched in the chat view, where the coach need not know)
   }
 
   /** coach_reply: the coach's reply for the chat view. Returns what the coach is told. */
@@ -643,6 +644,7 @@ export class CoachSession {
     this.voiceTimer = null;
     const on = this.voiceOn;
     if (this.state !== 'running' || !this.proc || on === this.voiceTold) return;
+    if (this.chatMode) return; // (the app reads the replies aloud itself: no turn for it; told when the terminal is back)
     if (this.pending) {
       this.pending = oneLine(`${this.pending} ${VOICE_NOTICE(on)}`);
       this.voiceTold = on;

@@ -97,6 +97,15 @@ async function handle(text) {
     say(`chat reply: ${/^Shown to the student/.test(r.text) ? 'shown' : /reads the terminal now/.test(r.text) ? 'terminal' : r.text.slice(0, 60)}`);
     return;
   }
+  if (/tell me in the chat/i.test(text)) {
+    // a reply the chat view reads aloud itself (a speak call after it says nothing)
+    await call('set_board', { moves_from_start: ['e4'] });
+    const points = Array.from({ length: 12 }, (_, i) => `Point ${i + 1}: keep the centre.`).join('\n\n');
+    await call('coach_reply', { markdown: `## The Spanish\n\nAfter **1. e4 e5** 2. Nf3 [arrow f3e5] Black defends with *2...Nc6*.\n\n| Side | Plan |\n|---|---|\n| White | 3. Bb5 |\n\n${points}\n\nRemember this plan.` });
+    const s = await call('speak', { text: 'Said twice.' });
+    say(`told in chat: ${/^Not said/.test(s.text) ? 'once' : s.text.slice(0, 60)}`);
+    return;
+  }
   if (/make me a report/i.test(text)) {
     // adds a report of its own to the Reports screen, written at once
     const r = await call('create_report', { title: 'Report by the coach', markdown: '## Overview\nA report the fake coach added by itself.' });

@@ -11,7 +11,7 @@ import { MoveList } from '../components/MoveList.js';
 import { useCoachHandle } from '../components/coachHandle.js';
 import { CoachPanel } from '../components/CoachPanel.js';
 import { useCoachScreen } from '../coachTerm.js';
-import { marksHere } from '../coachReading.js';
+import { marksHere, studentPlayed } from '../coachReading.js';
 import { posFromFen, playUci, repKey, tryPos, fenOf } from '../chess.js';
 import { cls, stored, store, formatTime } from '../util.js';
 import { moveSound, sound } from '../sound.js';
@@ -140,6 +140,7 @@ function Exercises() {
     if (!cur || ex.solved) return;
     const r = playUci(ex.fen, uci);
     if (!r) return;
+    studentPlayed();
     ex.fen = r.fen;
     ex.lastMove = [r.uci.slice(0, 2), r.uci.slice(2, 4)];
     ex.lastSan = r.san;
@@ -380,6 +381,7 @@ function Lessons({ route }) {
     const parent = lctrl.node;
     const r = lctrl.play(uci);
     if (!r) return;
+    studentPlayed();
     if (lesson.question && repKey(lesson.question.fen) === repKey(parent.fen)) {
       lesson.question = null;
       coach.send?.(`I play ${r.node.label}`, { label: `My answer: ${r.node.label}` });

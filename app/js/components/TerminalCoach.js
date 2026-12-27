@@ -1,6 +1,7 @@
 // The coach panel: the live terminal of the coach session (Claude Code, Codex or Antigravity CLI, run by the app on the
 // student's computer; the default), or the chat view, which shows the replies the coach sends with coach_reply as
-// formatted text. The terminal shows by itself for signing in, and the chat view points to it when no reply came. Voice reading (CoachVoice.js) and quick-request buttons work in both.
+// formatted text. The terminal shows by itself for signing in, and the chat view points to it when no reply came. The coach's voice has
+// its panel under the terminal (CoachVoice.js); in the chat view it is in the replies themselves (ChatReply.js).
 import { html, useEffect, useRef, useState } from '../../vendor/preact.js';
 import { useStore, toast } from '../store.js';
 import { cls } from '../util.js';
@@ -22,7 +23,7 @@ import {
 import { setVoiceEnabled } from '../voice.js';
 import { resolveCoachView, canSendHarnessInput } from '../../../shared/coachHarness.js';
 import { CoachVoice } from './CoachVoice.js';
-import { Markdown } from './Markdown.js';
+import { ChatReply, ChatVoiceButton } from './ChatReply.js';
 import { defaultLinkHandler } from './coachHandle.js';
 
 /** Fills the handle the views use (send, note, stop…) with coach-host versions. */
@@ -60,11 +61,16 @@ const STATE_TEXT = {
 };
 
 export function TerminalCoach(props) {
+  // (small: a panel sharing its place with others — props.tabs, in place of the title — on a screen where the coach does
+  // not talk, the Book reader's)
+  const { small, tabs } = props;
   const s = useStore();
   const st = s.coachStatus || { state: 'connecting' };
   const box = useRef(null);
   const chatScroll = useRef(null);
   const followChat = useRef(true);
+  const scrolled = useRef(0); // (when the student last scrolled the chat)
+  const handlers = useRef({});
   const [installLog, setInstallLog] = useState(null);
   const [draft, setDraft] = useState('');
   if (props.handle) fillHandle(props.handle, !!st.busy);
@@ -89,7 +95,12 @@ export function TerminalCoach(props) {
   useEffect(() => {
     if (effectiveMode !== 'harness') return;
     const el = chatScroll.current;
-    if (el && followChat.current) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    // the student's own message, or what is new at the end — a long reply from its beginning
+    const mine = messages.at(-1)?.role === 'user';
+    if (!mine && !followChat.current) return;
+    const reply = messages.at(-1)?.role === 'assistant' ? [...el.querySelectorAll('.msg.coach')].at(-1) : null;
+    el.scrollTop = reply ? Math.min(reply.offsetTop - 8, el.scrollHeight) : el.scrollHeight;
   }, [effectiveMode, messages.length, st.busy, s.coachActivity?.label]);
 
   const pill = st.state === 'running' ? (st.signIn ? 'Sign in' : st.starting ? 'Starting…' : st.busy ? 'Working…' : 'Ready') : STATE_TEXT[st.state] || st.state;
@@ -119,7 +130,7 @@ export function TerminalCoach(props) {
     if (props.onPosition) return props.onPosition(d);
     onCoachUi({ type: 'ui', action: 'set_board', fen: d.fen, shapes: d.shapes, caption: d.caption, orientation: d.orientation, line: [] });
   };
-  const handleLink = href => defaultLinkHandler(href, handlePosition);
+  handlers.current = { position: handlePosition, link: href => defaultLinkHandler(href, handlePosition) };
 
   const sendDraft = async () => {
     const text = draft.trim();
@@ -160,9 +171,6 @@ export function TerminalCoach(props) {
         ? `Chat view is not supported by ${label}; showing direct CLI terminal.`
         : null;
 
-  // (small: a panel sharing its place with others — props.tabs, in place of the title — on a screen where the coach does
-  // not talk, the Book reader's)
-  const { small, tabs } = props;
   return html`
     <div class=${cls('panel coach term-coach', small && 'small')}>
       <div class="panel-head">
@@ -211,7 +219,7 @@ export function TerminalCoach(props) {
             ${overlay && html`<div class="term-overlay">${overlay}</div>`}
           </div>`
         : html`<div class="harness-wrap">
-            <div class="harness-scroll" ref=${chatScroll} onScroll=${onChatScroll}>
+            <div class="harness-scroll" ref=${chatScroll} onScroll=${onChatScroll} onWheel=${() => (scrolled.current = Date.now())} onTouchMove=${() => (scrolled.current = Date.now())}>
               ${messages.length === 0 && !st.busy
                 ? props.intro ||
                   html`<div class="coach-empty">
@@ -224,10 +232,7 @@ export function TerminalCoach(props) {
                         ? html`<div key=${m.id} class="msg user">${m.text}</div>`
                         : m.role === 'system'
                           ? html`<div key=${m.id} class="msg note">${m.text}</div>`
-                          : html`<div key=${m.id} class="msg coach">
-                              <div class="who"><span>${name}</span></div>
-                              <${Markdown} text=${m.text} onPosition=${handlePosition} onLink=${handleLink} />
-                            </div>`,
+                          : html`<${ChatReply} key=${m.id} m=${m} name=${name} voice=${voiceOn && !small} handlers=${handlers} scrolled=${scrolled} />`,
                     )}
                     ${st.busy &&
                     html`<div class="progress-note">
@@ -238,7 +243,7 @@ export function TerminalCoach(props) {
             </div>
             ${overlay && html`<div class="term-overlay">${overlay}</div>`}
           </div>`}
-      ${!small && voiceOn && html`<${CoachVoice} />`}
+      ${!small && voiceOn && effectiveMode === 'cli' && html`<${CoachVoice} />`}
       <div class="coach-input">
         ${offerStart &&
         html`<div class="start-training">
@@ -260,6 +265,7 @@ export function TerminalCoach(props) {
             }}
           ></textarea>
           <div class="harness-compose-actions">
+            ${voiceOn && !small && html`<${ChatVoiceButton} />`}
             ${st.busy && html`<button class="btn small" title="Stop the coach" onClick=${interruptCoach}>Stop</button>`}
             <button class="btn primary small" disabled=${harnessInputDisabled || !draft.trim()} onClick=${sendDraft}>Send</button>
           </div>

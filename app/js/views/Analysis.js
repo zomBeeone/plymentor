@@ -18,7 +18,7 @@ import { Explorer } from '../components/Explorer.js';
 import { useCoachHandle } from '../components/coachHandle.js';
 import { CoachPanel } from '../components/CoachPanel.js';
 import { useCoachScreen, takePendingUi } from '../coachTerm.js';
-import { marksHere } from '../coachReading.js';
+import { marksHere, studentPlayed } from '../coachReading.js';
 import { EvalGraph } from '../components/EvalGraph.js';
 import { repKey, tryPos, fenOf, posFromFen, turnOf, gameOver, INITIAL_FEN } from '../chess.js';
 import { cls, stored, store, formatScore, JUDGEMENT_LABEL, download, formatDate, resultFor } from '../util.js';
@@ -297,6 +297,7 @@ function playGameMove(uci) {
   if (!studentToMove(p) || ctrl.node !== p.tip) return;
   const r = ctrl.play(uci);
   if (!r) return;
+  studentPlayed();
   p.tip = r.node;
   judgeGameMove(p, r.node);
   if (!checkEnd(p)) setTimeout(() => engineMove(p), 250);
@@ -529,6 +530,7 @@ export function Analysis({ route }) {
     const parent = ctrl.node;
     const r = ctrl.play(uci);
     if (!r) return;
+    studentPlayed();
     if (ui.question && repKey(ui.question.fen) === repKey(parent.fen)) {
       ui.question = null;
       coach.send?.(`My answer: ${r.node.label}`, { label: `My answer: ${r.node.label}` });

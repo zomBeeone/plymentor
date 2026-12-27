@@ -166,6 +166,7 @@ test('the coach is told to use coach_reply only while the chat view is on, and t
   assert.match(on, /the chat view is ON/);
   assert.match(on, /Do not write the reply in the terminal as well/);
   assert.match(on, /```board block/);
+  assert.match(on, /Never call speak while the chat view is on/);
 });
 
 test('the chat view sends nothing while the coach works, but does while it starts (the message waits)', async () => {

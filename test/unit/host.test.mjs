@@ -153,6 +153,27 @@ test('the chat view: the coach learns of it with the next message, and that it i
   }
 });
 
+test('the chat view and the voice: speak says nothing there, and switching the voice takes no turn until the terminal is back', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const session = new terminal.CoachSession({ userId: USER, port: {}, mcpScript: MCP_SCRIPT });
+  session.state = 'running';
+  session.proc = {};
+  const typed = [];
+  session.type = line => typed.push(line) > 0;
+  try {
+    session.setChatMode(true);
+    session.setVoice(true);
+    t.mock.timers.tick(2000);
+    assert.deepEqual(typed, []);
+    session.setChatMode(false);
+    t.mock.timers.tick(2000);
+    assert.equal(typed.length, 1);
+    assert.match(typed[0], /I switched your voice on/);
+  } finally {
+    session.kill();
+  }
+});
+
 test('the chat view points to the terminal when no reply came and it stands still; a reply takes that back', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const session = new terminal.CoachSession({ userId: USER, port: {}, mcpScript: MCP_SCRIPT });

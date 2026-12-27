@@ -521,7 +521,7 @@ export const TOOL_DEFS = [
     name: 'speak',
     readOnly: true,
     description:
-      "Say something out loud to the student in the app's natural voice. Only while the student has your voice switched on: end each reply with a speak call that says the whole reply the way you would say it to them in person, however long — the app reads it like an audiobook (the student can pause it, skip and choose where to listen from), plays each move it says on the student's board, from the position on it, and draws the marks in the text ([arrow c3d5], [piece g7], [square d5 red]) on the board while it reads there. A long reply may be said in parts, one speak call after each: they are read one after the other, each going on from where the one before left the board.",
+      "Say something out loud to the student in the app's natural voice. Only while the student has your voice switched on, and not while the chat view is on (there the app reads your coach_reply aloud itself): end each reply with a speak call that says the whole reply the way you would say it to them in person, however long — the app reads it like an audiobook (the student can pause it, skip and choose where to listen from), plays each move it says on the student's board, from the position on it, and draws the marks in the text ([arrow c3d5], [piece g7], [square d5 red]) on the board while it reads there. A long reply may be said in parts, one speak call after each: they are read one after the other, each going on from where the one before left the board.",
     input_schema: {
       type: 'object',
       properties: {

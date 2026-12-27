@@ -18,7 +18,7 @@ import { Explorer } from '../components/Explorer.js';
 import { useCoachHandle } from '../components/coachHandle.js';
 import { CoachPanel } from '../components/CoachPanel.js';
 import { useCoachScreen, coachRequest } from '../coachTerm.js';
-import { marksHere } from '../coachReading.js';
+import { marksHere, studentPlayed } from '../coachReading.js';
 import { useBoardSplits, Splitter, clamp, px } from '../components/Split.js';
 import { pingSound, moveSound } from '../sound.js';
 import { learningLines, nextStep, movesOfLines, notesOf, resetOf, DRILLS_TO_LEARN } from '../learn.js';
@@ -727,6 +727,7 @@ export function Openings({ route }) {
 
   /** A move on the board: the drill's, an answer to the coach's question, or a move to explore. */
   const onMove = uci => {
+    studentPlayed();
     if (d?.learn) return onLearnMove(uci);
     if (d) return onDrillMove(uci);
     const parent = ctrl.node;

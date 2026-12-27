@@ -12,7 +12,7 @@ import { post } from './api.js';
 import { setState, state, toast } from './store.js';
 import { navigate, parseHash } from './router.js';
 import { stopSpeaking } from './voice.js';
-import { coachSays, coachTurn, coachShowed } from './coachReading.js';
+import { coachSays, coachWrites, coachTurn, coachShowed } from './coachReading.js';
 import { engineSwitches, setEngineSwitch, engineArrowChoices } from './engine.js';
 import { maiaSwitches, setMaiaSwitch, maiaRating, setMaiaRating, maiaArrowChoices } from './maia.js';
 import { COACH_PROTOCOL, APP_VERSION } from '../../shared/protocol.js';
@@ -255,6 +255,11 @@ export function handleCoachMessage(m) {
         coachChat: appendBoundedChat(s.coachChat, m.message),
         ...(m.message?.role === 'assistant' ? { coachActivity: null } : {}),
       }));
+      // the reply is read aloud itself, from the board the coach's tools before it left
+      if (m.message?.role === 'assistant' && state.host?.settings?.coachMode === 'harness') {
+        const reply = state.coachChat.at(-1);
+        screenTools.then(() => coachWrites(reply, coachBoard));
+      }
       return;
     case 'tool-activity':
       setState({ coachActivity: m.label ? { name: m.name, label: m.label, ts: m.ts } : null });

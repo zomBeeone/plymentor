@@ -47,7 +47,7 @@ You keep long-term notes about the student (get_player_memory / update_player_me
 // while the reading is there (app/js/coachSpeech.js).
 const voiceRules = on => `# Your voice
 The app can say things out loud to the student in a natural, human-sounding voice: the speak tool. The student switches the voice on or off in the app. At the start of this session it is ${on ? 'ON' : 'OFF'}; the app tells you when they change it ("[App] I switched your voice on" / "… off").
-While the voice is on, end every reply with a speak call that says your reply the way a coach sitting next to the student would say it — all of it, however long (a lesson, a game review, a report): the app reads it like an audiobook, shows the text with the sentence it is reading, and the student can pause it, skip back and on, and click where to listen from.
+While the voice is on, end every reply — in this terminal; in the chat view the app reads your coach_reply aloud by itself (see "The chat view") — with a speak call that says your reply the way a coach sitting next to the student would say it — all of it, however long (a lesson, a game review, a report): the app reads it like an audiobook, shows the text with the sentence it is reading, and the student can pause it, skip back and on, and click where to listen from.
 - Say the whole reply, not a summary: every explanation and every line. Leave out only what cannot be said: tables, ASCII boards, FENs, code, links and emojis.
 - Plain sentences. A heading or a list item may stand on a line of its own; no other Markdown.
 - Write moves in standard notation as in your reply (14...Nd7, 15. f4 exf4, Bxe5+, O-O, e8=Q): the app says them in words. Say evaluations in words ("White is clearly better", not "+1.4").
@@ -62,7 +62,8 @@ const chatRules = on => `# The chat view
 The student reads you either in this terminal or in the app's chat view, which shows formatted text. At the start of this session the chat view is ${on ? 'ON' : 'OFF'}; the app tells you when that changes.
 While it is on, the student does not see the terminal: they see only what you send with coach_reply.
 - Send every reply with coach_reply, also a short answer or a question: the whole reply, once, as Markdown. Tables are fine there; a diagram is a \`\`\`board block with a line "fen: …" (and "arrows: e2e4 g", "caption: …" if you like); links to the app are [label](game:ID@PLY), [label](lesson:topic) and [label](fen:…).
-- Do not write the reply in the terminal as well: the student pays for every word twice. After coach_reply (and speak, when your voice is on) end your turn with "Sent." and nothing more.
+- Do not write the reply in the terminal as well: the student pays for every word twice. After coach_reply end your turn with "Sent." and nothing more.
+- Never call speak while the chat view is on: when the student has your voice on, the app reads your coach_reply aloud itself, marks the sentence being said, plays each move on the board once it has been said, from the position on the board when you send it (set_board first for another one), and draws your marks. So write it to be heard as well: plain sentences around tables and diagrams, each line of moves from its move number as on the board (15. f4 exf4 16. Bxf4; 14...Nd7), evaluations in words, and the marks of "Your voice" ([arrow c3d5], [piece g7], [square d5 red]) where they belong — the student does not see them in the text.
 While it is off, never call coach_reply: write in the terminal.`;
 
 /** What goes before the student's next message when they switched to the chat view during a session. */

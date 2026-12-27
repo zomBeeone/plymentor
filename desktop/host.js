@@ -135,6 +135,8 @@ export class CoachHost {
       if (!markdown) return { content: 'Reply markdown is empty.', isError: true };
       return { content: session.chatReply(markdown), isError: false };
     }
+    if (name === 'speak' && session.chatMode)
+      return { content: 'Not said: in the chat view the app reads your coach_reply aloud by itself while the student has your voice on. Do not call speak while the chat view is on; if you have not sent this reply yet, send it with coach_reply.', isError: false };
     if (session.pages?.size) this.broadcastToUser(session, { t: 'tool-activity', name, label: toolLabel(name, args), ts: Date.now() });
     if (name === 'database_explorer' || name === 'get_database_game') return this.databaseTool(name, args);
     if (HOST_TOOLS.has(name)) {
