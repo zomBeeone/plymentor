@@ -356,6 +356,24 @@ const AGY_PERMISSIONS = {
   deny: ['command(*)', 'unsandboxed(*)', 'write_file(*)', 'read_url(*)', 'execute_url(*)'],
 };
 
+// Codex for the coach session: only the chess tools. Codex 0.149 retired the approval policy "untrusted" (it asked before
+// every command), and "on-request" runs what its sandbox allows without asking — reading the student's files, which a
+// crafted game could talk the model into. So the coach gets no commands, pictures from the disk, web, plugins, connected
+// apps or agents at all, and whatever would still need a yes (a file change, another MCP server's tool) is refused:
+// "never" asks nobody and allows nothing more. The chess tools are approved by name (launchCommand).
+const CODEX_ONLY_CHESS = [
+  '-s',
+  'read-only',
+  '-c',
+  'approval_policy="never"',
+  ...['shell_tool', 'view_image', 'multi_agent', 'multi_agent_v2', 'apps', 'plugins', 'image_generation', 'browser_use', 'computer_use'].flatMap(f => ['-c', `features.${f}=false`]),
+  '-c',
+  'web_search="disabled"',
+];
+// OpenAI's models go by small letters ("gpt-6-luna"); Codex shows them as "GPT-6-Luna", and refuses that as a name.
+// Other names (a provider of the student's own config) stay as typed.
+const codexModel = model => (/^gpt-/i.test(model) ? model.toLowerCase() : model);
+
 function readJsonFile(file) {
   try {
     return JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
@@ -419,12 +437,7 @@ export function launchCommand(id, { userId, port, token, instructions, model, mc
     const toml = v => JSON.stringify(v); // JSON strings and arrays of strings are valid TOML
     args = [
       '--no-alt-screen', // inline mode: the conversation stays in the scrollback
-      '-s',
-      'read-only',
-      // Codex asks the student before any command but the simplest read-only ones ("on-request" let the model run
-      // commands on its own; a crafted game could talk it into one). The chess tools need no approval (below).
-      '-a',
-      'untrusted',
+      ...CODEX_ONLY_CHESS,
       '-c',
       `${key}.command=${toml(mcp.command)}`,
       '-c',
@@ -436,7 +449,7 @@ export function launchCommand(id, { userId, port, token, instructions, model, mc
       `${key}.tool_timeout_sec=300`,
       '-c',
       `${key}.default_tools_approval_mode="approve"`,
-      ...(model ? ['-m', model] : []),
+      ...(model ? ['-m', codexModel(model)] : []),
     ];
   } else {
     // Antigravity CLI: the instructions in the workspace (AGENTS.md); the MCP server, the permissions and display
