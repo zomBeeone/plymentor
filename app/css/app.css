@@ -704,8 +704,11 @@ body.start-page { overflow: auto; min-height: 100%; display: flex; align-items: 
 .tab-busy { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--accent-hi); vertical-align: 1px; animation: tab-busy 0.9s ease-in-out infinite alternate; }
 @keyframes tab-busy { from { opacity: 0.35; } to { opacity: 1; } }
 .term-coach.small .coach-input { padding: 6px 8px; gap: 5px; }
-.term-coach.small .term-wrap, .term-coach.small .harness-wrap { min-height: 90px; }
-.term-coach.small .coach-input textarea { min-height: 36px; }
+.term-coach.small .term-wrap { min-height: 90px; }
+/* (the chat view in the small panel: the message box and Send on one line, so that the quick buttons and the disclaimer stay in sight) */
+.term-coach.small .harness-wrap { min-height: 44px; }
+.term-coach.small .harness-compose { flex-direction: row; align-items: center; }
+.term-coach.small .coach-input textarea { flex: 1 1 auto; width: auto; min-width: 0; height: 32px; min-height: 32px; padding-top: 5px; padding-bottom: 5px; }
 .book-controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .book-controls .btn.icon { min-width: 36px; justify-content: center; }
 .book-play { min-width: 96px; justify-content: center; }

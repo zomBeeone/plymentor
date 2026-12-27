@@ -1418,6 +1418,8 @@ async function main() {
     await page.eval(`(document.querySelector('.book-side .harness-compose textarea').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), true)`);
     await page.waitFor(`!document.querySelector('.book-play').innerText.includes('Pause')`, { what: 'the reading paused by the chat view' });
     await page.screenshot(join(TMP, 'chat-book.png')).catch(() => {});
+    const fits = await page.eval(`(p => Object.fromEntries(['.harness-compose .btn.primary', '.quick .btn', '.coach-disclaimer'].map(s => [s, Math.round(p.getBoundingClientRect().bottom - p.querySelector(s).getBoundingClientRect().bottom)])))(document.querySelector('.book-side .term-coach'))`);
+    assert(Object.values(fits).every(d => d >= 0), `Send, the quick buttons and the disclaimer are inside the panel: ${JSON.stringify(fits)}`);
     await page.click('.book-side .coach-mode-toggle button', 'CLI');
     await page.waitFor(`document.querySelector('.book-side .term-coach .xterm-rows')`, { what: 'the terminal under the board' });
     await page.click('.book-side .quick .btn', 'Explain this page');
