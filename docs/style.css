@@ -34,6 +34,7 @@ nav a:hover { color: var(--strong); }
 .hero-icon { display: block; margin: 0 auto 22px; border-radius: 18px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); }
 h1 { margin: 0 0 20px; font-size: clamp(36px, 6.2vw, 62px); line-height: 1.07; letter-spacing: -0.02em; }
 .lead { max-width: 740px; margin: 0 auto 34px; font-size: clamp(17px, 2.2vw, 20px); }
+.downloads { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; }
 .download { display: inline-flex; align-items: center; gap: 12px; padding: 16px 32px; border-radius: 12px; background: var(--accent); color: #fff; font-size: 20px; font-weight: 700; text-decoration: none; box-shadow: 0 8px 28px rgba(98, 153, 36, 0.35); transition: background 0.15s, transform 0.15s; }
 .download:hover { background: var(--accent-hi); color: #fff; transform: translateY(-1px); }
 .download:focus-visible { outline: 3px solid var(--strong); outline-offset: 3px; }

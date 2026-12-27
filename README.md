@@ -1,6 +1,6 @@
 # Plymentor
 
-A free chess training app for Windows with an AI coach, by Studio Nox. Download it from **[plymentor.com](https://plymentor.com)** or the [latest release](https://github.com/zomBeeone/plymentor/releases/latest).
+A free chess training app for Windows with an AI coach, by Studio Nox. Download it from **[plymentor.com](https://plymentor.com)** or the [latest release](https://github.com/zomBeeone/plymentor/releases/latest). On Linux: [Plymentor for Linux](https://github.com/zomBeeone/plymentor-linux).
 
 ## What it does
 
