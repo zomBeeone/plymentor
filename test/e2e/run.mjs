@@ -16,7 +16,7 @@
 // data is never touched.
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, readFileSync, readdirSync, existsSync, writeFileSync, copyFileSync, statSync } from 'node:fs';
-import { join, dirname, delimiter } from 'node:path';
+import { basename, join, dirname, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -84,7 +84,14 @@ async function launch(more = {}) {
 /** The running processes of the Stockfish program the app ships (in build/ or in the packaged app), by their path. */
 function stockfishProcesses() {
   const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Get-CimInstance Win32_Process -Filter "Name='stockfish.exe'" | ForEach-Object { $_.ExecutablePath }`], { encoding: 'utf8' });
-  return out.split(/\r?\n/).filter(p => /[\\/]build[\\/]desktop[\\/]stockfish[\\/]stockfish\.exe$/i.test(p));
+  // (this repository's only: the owner's own Plymentor may be open meanwhile)
+  return out.split(/\r?\n/).filter(p => /[\\/]build[\\/]desktop[\\/]stockfish[\\/]stockfish\.exe$/i.test(p) && p.split(/[\\/]/).includes(basename(ROOT)));
+}
+
+/** The coach's terminal in its panel and its voice off, however a step in the chat view ended: the steps after it need them. */
+async function terminalAgain(page) {
+  await page.eval(`(() => { document.querySelector('.term-coach .voice-toggle[aria-pressed="true"]')?.click(); [...document.querySelectorAll('.coach-mode-toggle button')].find(b => b.textContent.trim() === 'CLI')?.click(); return true; })()`);
+  await page.waitFor(`document.querySelector('.term-coach .term-wrap')`, { timeout: 5000, what: 'the terminal again' });
 }
 
 const appReady = page => page.waitFor(`document.querySelector('.topbar .nav') ? true : false`, { timeout: 60000, what: 'the app' });
@@ -283,28 +290,32 @@ async function main() {
   });
 
   await step('the chat view: formatted replies, the way to the terminal when none came, and back', async () => {
-    const mode = label => page.click('.coach-mode-toggle button', label);
-    const write = async line => {
-      await page.waitFor(`(t => t && !t.disabled)(document.querySelector('.harness-compose textarea'))`, { what: 'the message box' });
-      await page.eval(`(t => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ${JSON.stringify(line)}); t.dispatchEvent(new Event('input', { bubbles: true })); return true; })(document.querySelector('.harness-compose textarea'))`);
-      await sleep(200);
-      await page.eval(`document.querySelector('.harness-compose textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
-    };
-    assert(await page.eval(`!document.querySelector('.harness-wrap') && !!document.querySelector('.term-wrap')`), 'the terminal is the default');
-    await mode('Chat');
-    await write('Please answer in the chat');
-    await page.waitFor(`document.querySelector('.msg.coach .md strong')?.innerText === '1. e4'`, { timeout: 15000, what: 'the formatted reply' });
-    await page.waitFor(`document.querySelectorAll('.msg.coach .diagram cg-board piece').length === 32`, { what: 'the diagram' });
-    assert((await text(page, '.msg.coach .diagram .cap')) === 'After 1. e4', 'the diagram’s caption');
-    assert((await text(page, '.msg.user')) === 'Please answer in the chat', 'the student’s words, without the app’s notice');
-    await page.screenshot(join(TMP, 'chat-view.png')).catch(() => {});
-    await write('Forget the chat once');
-    await page.waitFor(`/answered in the terminal/.test(document.querySelector('.coach-fallback-banner')?.innerText || '')`, { timeout: 20000, what: 'the way to the terminal' });
-    await page.screenshot(join(TMP, 'chat-waiting.png')).catch(() => {});
-    await page.click('.coach-fallback-banner button', 'Open the terminal');
-    await page.waitFor(`[...document.querySelectorAll('.xterm-helper-textarea')].some(t => t.offsetParent) && !document.querySelector('.harness-wrap')`, { what: 'the terminal again' });
-    await ask(page, 'Please answer in the chat');
-    await page.waitFor(`/chat reply: terminal/.test(document.querySelector('.xterm-rows')?.innerText || '')`, { timeout: 15000, what: 'the coach told that the student reads the terminal' });
+    try {
+      const mode = label => page.click('.coach-mode-toggle button', label);
+      const write = async line => {
+        await page.waitFor(`(t => t && !t.disabled)(document.querySelector('.harness-compose textarea'))`, { what: 'the message box' });
+        await page.eval(`(t => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ${JSON.stringify(line)}); t.dispatchEvent(new Event('input', { bubbles: true })); return true; })(document.querySelector('.harness-compose textarea'))`);
+        await sleep(200);
+        await page.eval(`document.querySelector('.harness-compose textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+      };
+      assert(await page.eval(`!document.querySelector('.harness-wrap') && !!document.querySelector('.term-wrap')`), 'the terminal is the default');
+      await mode('Chat');
+      await write('Please answer in the chat');
+      await page.waitFor(`document.querySelector('.msg.coach .md strong')?.innerText === '1. e4'`, { timeout: 15000, what: 'the formatted reply' });
+      await page.waitFor(`document.querySelectorAll('.msg.coach .diagram cg-board piece').length === 32`, { what: 'the diagram' });
+      assert((await text(page, '.msg.coach .diagram .cap')) === 'After 1. e4', 'the diagram’s caption');
+      assert((await text(page, '.msg.user')) === 'Please answer in the chat', 'the student’s words, without the app’s notice');
+      await page.screenshot(join(TMP, 'chat-view.png')).catch(() => {});
+      await write('Forget the chat once');
+      await page.waitFor(`/answered in the terminal/.test(document.querySelector('.coach-fallback-banner')?.innerText || '')`, { timeout: 20000, what: 'the way to the terminal' });
+      await page.screenshot(join(TMP, 'chat-waiting.png')).catch(() => {});
+      await page.click('.coach-fallback-banner button', 'Open the terminal');
+      await page.waitFor(`[...document.querySelectorAll('.xterm-helper-textarea')].some(t => t.offsetParent) && !document.querySelector('.harness-wrap')`, { what: 'the terminal again' });
+      await ask(page, 'Please answer in the chat');
+      await page.waitFor(`/chat reply: terminal/.test(document.querySelector('.xterm-rows')?.innerText || '')`, { timeout: 15000, what: 'the coach told that the student reads the terminal' });
+    } finally {
+      await terminalAgain(page);
+    }
   });
 
   await step('import games by pasting a PGN', async () => {
@@ -568,57 +579,61 @@ async function main() {
   });
 
   await step('the coach’s voice in the chat view: the reply itself read aloud — its sentence and move marked, its moves played —, no panel over the message box; stopped and gone on, read from a sentence clicked, stopped by the student’s move', async () => {
-    // (the stand-in for the system voice, and the log of the step before)
-    const lit = name => `[...(CSS.highlights.get('${name}') || [])].map(r => r.toString()).join()`;
-    await page.click('.coach-mode-toggle button', 'Chat');
-    await page.click('.term-coach .voice-toggle');
-    await page.waitFor(`document.querySelector('.term-coach .voice-toggle')?.getAttribute('aria-pressed') === 'true'`, { what: 'the voice on' });
-    await page.eval(`(() => { window.ccSaid = []; window.ccLog = []; window.ccLit = []; window.ccLitTimer = setInterval(() => { const s = ${lit('chat-said')} + ' | ' + ${lit('chat-move')}; if (window.ccLit.at(-1) !== s) window.ccLit.push(s); }, 20); return true; })()`);
-    await page.waitFor(`document.querySelector('.harness-compose textarea')`, { what: 'the message box' });
-    await page.eval(`(t => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'Please tell me in the chat'); t.dispatchEvent(new Event('input', { bubbles: true })); return true; })(document.querySelector('.harness-compose textarea'))`);
-    await sleep(200);
-    await page.eval(`document.querySelector('.harness-compose textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
-    await page.waitFor(`window.ccSaid.some(s => s.startsWith('Point 2'))`, { timeout: 20000, what: 'the reply read aloud' });
-    await page.click('.harness-compose .chat-stop', 'Stop voice');
-    await sleep(400);
-    const n = await page.eval('window.ccSaid.length');
-    await sleep(500);
-    assert((await page.eval('window.ccSaid.length')) === n && /Continue/.test(await text(page, '.msg.coach.reading .chat-play')), 'stopped');
-    const got = await page.eval(`({ said: window.ccSaid, board: window.ccLog.filter(e => e.startsWith('board ')), lit: window.ccLit, shown: [...document.querySelectorAll('.msg.coach')].at(-1).innerText, bold: [...document.querySelectorAll('.msg.coach')].at(-1).querySelector('.md strong')?.innerText, table: !!document.querySelector('.msg.coach .md table') })`);
-    assert(!got.said.includes('Said twice.') && got.said[0] === 'The Spanish', `said: ${JSON.stringify(got.said)}`);
-    assert(JSON.stringify(got.board.slice(-4)) === JSON.stringify(['board e5', 'board Nf3', 'board Nc6', 'board Bb5']), `the moves played: ${JSON.stringify(got.board)}`);
-    assert(!/\[arrow/.test(got.shown) && got.bold === '1. e4 e5' && got.table, `formatted, without the marks: ${got.shown.slice(0, 200)}`);
-    assert(got.lit.some(s => /^After 1\. e4 e5 2\. Nf3 Black defends with 2\.\.\.Nc6\. \| 2\. Nf3$/.test(s)), `the sentence and its move marked: ${JSON.stringify(got.lit)}`);
-    // nothing over the message box, and no panel of the voice's own
-    const free = await page.eval(`(() => { const p = document.querySelector('.term-coach').getBoundingClientRect(); const t = document.querySelector('.harness-compose textarea'); const r = t.getBoundingClientRect(); return { panel: !!document.querySelector('.coach-voice'), top: document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === t, in: r.bottom <= p.bottom && r.height > 30 }; })()`);
-    assert(!free.panel && free.top && free.in, `the message box free: ${JSON.stringify(free)}`);
-    await page.screenshot(join(TMP, 'chat-voice.png')).catch(() => {});
-    // a sentence clicked (with the real mouse): read from there
-    const clickOn = async words => {
-      const p = await page.eval(`(() => { const el = [...document.querySelectorAll('.msg.coach .md p')].filter(x => x.innerText.startsWith(${JSON.stringify(words)})).at(-1); el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.x + 30, y: r.y + r.height / 2 }; })()`);
-      for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, ...p, button: 'left', clickCount: 1 });
-    };
-    await clickOn('Point 11');
-    await page.waitFor(`window.ccSaid.at(-1) === 'Remember this plan.'`, { timeout: 10000, what: 'the reading from the sentence clicked to the end' });
-    const from = await page.eval(`window.ccSaid.slice(${n})`);
-    assert(JSON.stringify(from) === JSON.stringify(['Point 11: keep the centre.', 'Point 12: keep the centre.', 'Remember this plan.']), JSON.stringify(from));
-    // the student plays a move: the voice stops, the move stays
-    await clickOn('Point 1:');
-    await page.waitFor(`window.ccSaid.at(-1).startsWith('Point 1:')`, { what: 'the reading again' });
-    const side = await page.eval(`document.querySelector('.board-area .cg-wrap').classList.contains('orientation-black') ? 'black' : 'white'`);
-    for (const sq of ['a7', 'a6']) await page.clickSquare('.board-area .cg-wrap', sq, side);
-    await page.waitFor(`/Continue/.test(document.querySelector('.chat-stop')?.innerText || '')`, { timeout: 3000, what: 'the voice stopped by the move' });
-    await sleep(300);
-    const k = await page.eval('window.ccSaid.length');
-    await sleep(500);
-    assert((await page.eval('window.ccSaid.length')) === k && !(await page.eval(`window.ccSaid.slice(-1)[0]`)).startsWith('Remember'), 'nothing more is said');
-    assert((await page.eval(`document.querySelector('.side-col.middle .movelist .active span')?.textContent`)) === 'a6', 'the student’s move on the board');
-    await page.eval('(clearInterval(window.ccLitTimer), true)');
-    // the voice off, and the terminal again
-    await page.click('.term-coach .voice-toggle');
-    await page.waitFor(`!document.querySelector('.chat-voice')`, { what: 'no voice in the replies' });
-    await page.click('.coach-mode-toggle button', 'CLI');
-    await page.waitFor(`/told in chat: once/.test(document.querySelector('.xterm-rows')?.innerText || '')`, { what: 'the coach told not to say it again' });
+    try {
+      // (the stand-in for the system voice, and the log of the step before)
+      const lit = name => `[...(CSS.highlights.get('${name}') || [])].map(r => r.toString()).join()`;
+      await page.click('.coach-mode-toggle button', 'Chat');
+      await page.click('.term-coach .voice-toggle');
+      await page.waitFor(`document.querySelector('.term-coach .voice-toggle')?.getAttribute('aria-pressed') === 'true'`, { what: 'the voice on' });
+      await page.eval(`(() => { window.ccSaid = []; window.ccLog = []; window.ccLit = []; window.ccLitTimer = setInterval(() => { const s = ${lit('chat-said')} + ' | ' + ${lit('chat-move')}; if (window.ccLit.at(-1) !== s) window.ccLit.push(s); }, 20); return true; })()`);
+      await page.waitFor(`document.querySelector('.harness-compose textarea')`, { what: 'the message box' });
+      await page.eval(`(t => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'Please tell me in the chat'); t.dispatchEvent(new Event('input', { bubbles: true })); return true; })(document.querySelector('.harness-compose textarea'))`);
+      await sleep(200);
+      await page.eval(`document.querySelector('.harness-compose textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+      await page.waitFor(`window.ccSaid.some(s => s.startsWith('Point 2'))`, { timeout: 20000, what: 'the reply read aloud' });
+      await page.click('.harness-compose .chat-stop', 'Stop voice');
+      await sleep(400);
+      const n = await page.eval('window.ccSaid.length');
+      await sleep(500);
+      assert((await page.eval('window.ccSaid.length')) === n && /Continue/.test(await text(page, '.msg.coach.reading .chat-play')), 'stopped');
+      const got = await page.eval(`({ said: window.ccSaid, board: window.ccLog.filter(e => e.startsWith('board ')), lit: window.ccLit, shown: [...document.querySelectorAll('.msg.coach')].at(-1).innerText, bold: [...document.querySelectorAll('.msg.coach')].at(-1).querySelector('.md strong')?.innerText, table: !!document.querySelector('.msg.coach .md table') })`);
+      assert(!got.said.includes('Said twice.') && got.said[0] === 'The Spanish', `said: ${JSON.stringify(got.said)}`);
+      assert(JSON.stringify(got.board.slice(-4)) === JSON.stringify(['board e5', 'board Nf3', 'board Nc6', 'board Bb5']), `the moves played: ${JSON.stringify(got.board)}`);
+      assert(!/\[arrow/.test(got.shown) && got.bold === '1. e4 e5' && got.table, `formatted, without the marks: ${got.shown.slice(0, 200)}`);
+      assert(got.lit.some(s => /^After 1\. e4 e5 2\. Nf3 Black defends with 2\.\.\.Nc6\.? \| 2\. Nf3$/.test(s)), `the sentence and its move marked: ${JSON.stringify(got.lit)}`);
+      // nothing over the message box, and no panel of the voice's own
+      const free = await page.eval(`(() => { const p = document.querySelector('.term-coach').getBoundingClientRect(); const t = document.querySelector('.harness-compose textarea'); const r = t.getBoundingClientRect(); return { panel: !!document.querySelector('.coach-voice'), top: document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === t, in: r.bottom <= p.bottom && r.height > 30 }; })()`);
+      assert(!free.panel && free.top && free.in, `the message box free: ${JSON.stringify(free)}`);
+      await page.screenshot(join(TMP, 'chat-voice.png')).catch(() => {});
+      // a sentence clicked (with the real mouse): read from there
+      const clickOn = async words => {
+        const p = await page.eval(`(() => { const el = [...document.querySelectorAll('.msg.coach .md p')].filter(x => x.innerText.startsWith(${JSON.stringify(words)})).at(-1); el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.x + 30, y: r.y + r.height / 2 }; })()`);
+        for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, ...p, button: 'left', clickCount: 1 });
+      };
+      await clickOn('Point 11');
+      await page.waitFor(`window.ccSaid.at(-1) === 'Remember this plan.'`, { timeout: 10000, what: 'the reading from the sentence clicked to the end' });
+      const from = await page.eval(`window.ccSaid.slice(${n})`);
+      assert(JSON.stringify(from) === JSON.stringify(['Point 11: keep the centre.', 'Point 12: keep the centre.', 'Remember this plan.']), JSON.stringify(from));
+      // the student plays a move: the voice stops, the move stays
+      await clickOn('Point 1:');
+      await page.waitFor(`window.ccSaid.at(-1).startsWith('Point 1:')`, { what: 'the reading again' });
+      const side = await page.eval(`document.querySelector('.board-area .cg-wrap').classList.contains('orientation-black') ? 'black' : 'white'`);
+      for (const sq of ['a7', 'a6']) await page.clickSquare('.board-area .cg-wrap', sq, side);
+      await page.waitFor(`/Continue/.test(document.querySelector('.chat-stop')?.innerText || '')`, { timeout: 3000, what: 'the voice stopped by the move' });
+      await sleep(300);
+      const k = await page.eval('window.ccSaid.length');
+      await sleep(500);
+      assert((await page.eval('window.ccSaid.length')) === k && !(await page.eval(`window.ccSaid.slice(-1)[0]`)).startsWith('Remember'), 'nothing more is said');
+      assert((await page.eval(`document.querySelector('.side-col.middle .movelist .active span')?.textContent`)) === 'a6', 'the student’s move on the board');
+      await page.eval('(clearInterval(window.ccLitTimer), true)');
+      // the voice off, and the terminal again
+      await page.click('.term-coach .voice-toggle');
+      await page.waitFor(`!document.querySelector('.chat-voice')`, { what: 'no voice in the replies' });
+      await page.click('.coach-mode-toggle button', 'CLI');
+      await page.waitFor(`/told in chat: once/.test(document.querySelector('.xterm-rows')?.innerText || '')`, { what: 'the coach told not to say it again' });
+    } finally {
+      await terminalAgain(page);
+    }
   });
 
   await step('the coach is told what changed on the board since it last looked: the moves played since, and a word in a chess tool’s answer', async () => {

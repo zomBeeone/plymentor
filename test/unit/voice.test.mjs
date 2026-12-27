@@ -457,6 +457,7 @@ test('what the coach draws comes on the board as its part of the sentence is rea
 });
 
 test('the chat view: a reply is read as it is; the student’s move stops the voice; a sentence clicked goes on; with the voice off it is kept', async () => {
+  setState({ settings: { language: 'English', voice: { enabled: true, engine: 'browser', rate: 1 } } });
   reset();
   globalThis.location.hash = '#/analysis';
   const tree = new Tree();
