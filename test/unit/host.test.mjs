@@ -436,8 +436,8 @@ test('each coach starts with the plymentor MCP server and only its tools', () =>
     assert.match(codex, /mcp_servers\.plymentor\.command=/);
     assert.match(codex, /mcp_servers\.plymentor\.env\.PLYMENTOR_TOKEN="a{48}"/);
     assert.match(codex, /-s read-only/);
-    assert.match(codex, /-c approval_policy="on-request"/, 'Codex uses on-request approval');
-    assert.doesNotMatch(codex, /(?:^|\s)-a\s+untrusted(?:\s|$)/, 'obsolete -a untrusted flag removed');
+    assert.match(codex, /-c approval_policy="never"/, 'nothing but the chess tools');
+    assert.match(codex, /-c features\.shell_tool=false/, 'Codex has no commands');
     const agy = cli.launchCommand('gemini', opts);
     const agyHome = agy.env.USERPROFILE;
     assert.ok(JSON.parse(readFileSync(join(agyHome, '.gemini', 'config', 'mcp_config.json'), 'utf8')).mcpServers.plymentor);

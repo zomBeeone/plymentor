@@ -40,7 +40,7 @@ function hasFlagPair(args, flag, value) {
   return false;
 }
 
-test('codex launch uses read-only sandbox, on-request approval, and retains plymentor MCP config', () => {
+test('codex launch: only the chess tools — no commands, files, web or plugins, nothing asked — and the plymentor MCP config', () => {
   const token = 'a'.repeat(48);
   const cmd = cli.launchCommand('codex', {
     userId: USER,
@@ -55,9 +55,11 @@ test('codex launch uses read-only sandbox, on-request approval, and retains plym
   const { args } = cmd;
 
   assert.ok(hasFlagPair(args, '-s', 'read-only'), 'retains read-only sandbox');
-  assert.ok(hasFlagPair(args, '-c', 'approval_policy="on-request"'), 'uses supported on-request approval policy');
-  assert.ok(!args.includes('-a'), 'does not pass obsolete -a flag');
-  assert.ok(!args.includes('untrusted'), 'does not pass obsolete untrusted approval mode');
+  assert.ok(hasFlagPair(args, '-c', 'approval_policy="never"'), 'what needs a yes is refused');
+  assert.ok(!args.some(a => /untrusted|on-request/.test(a)), 'neither the retired policy nor one that runs commands unasked');
+  for (const f of ['shell_tool', 'view_image', 'multi_agent', 'multi_agent_v2', 'apps', 'plugins', 'image_generation', 'browser_use', 'computer_use'])
+    assert.ok(hasFlagPair(args, '-c', `features.${f}=false`), `${f} is off`);
+  assert.ok(hasFlagPair(args, '-c', 'web_search="disabled"'), 'the web is off');
 
   assert.ok(hasFlagPair(args, '-c', `mcp_servers.plymentor.command=${JSON.stringify(process.execPath)}`));
   assert.ok(hasFlagPair(args, '-c', `mcp_servers.plymentor.args=${JSON.stringify([MCP_SCRIPT])}`));
@@ -82,4 +84,7 @@ test('codex launch converts a display-case model name to its lowercase CLI ident
   const modelAt = cmd.args.indexOf('-m');
   assert.notEqual(modelAt, -1, 'passes the configured model');
   assert.equal(cmd.args[modelAt + 1], 'gpt-6-luna', 'passes the CLI model identifier, not the display label');
+
+  const own = cli.launchCommand('codex', { userId: USER, port: 4321, token: 'a'.repeat(48), instructions: '# test', model: 'Qwen/Qwen3-Coder', mcpScript: MCP_SCRIPT });
+  assert.equal(own.args[own.args.indexOf('-m') + 1], 'Qwen/Qwen3-Coder', 'another provider’s name stays as typed');
 });
