@@ -539,7 +539,7 @@ export const TOOL_DEFS = [
     name: 'coach_reply',
     readOnly: true,
     description:
-      'Send your complete reply to the student in the Plymentor chat panel. Always call this at the end of every turn so the student sees your formatted Markdown reply (and any ```board diagrams or game:/lesson:/fen: links) in the chat view.',
+      "Your reply to the student in the app's chat view, as Markdown — only while the chat view is on (your instructions and the app say so): then every reply goes here, once and whole, and not into the terminal as well. While it is off, never call this.",
     input_schema: {
       type: 'object',
       properties: {

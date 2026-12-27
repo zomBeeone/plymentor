@@ -115,13 +115,62 @@ const req = (ws, type, data = {}) => {
   return waitMsg(ws, m => m.t === 'reply' && m.id === id && !m.event, 30000);
 };
 
-test('requests received while the startup prompt is pending are rejected without inventing extra chat turns', () => {
+test('a request while the startup prompt is pending waits for the coach behind it; an automatic one is dropped', () => {
   const session = new terminal.CoachSession({ userId: USER, port: {}, mcpScript: MCP_SCRIPT });
   session.state = 'running';
   session.pending = 'initial coach prompt';
-  assert.deepEqual(session.request('follow-up request'), { sent: false, reason: 'starting' });
-  assert.equal(session.pending, 'initial coach prompt');
+  assert.deepEqual(session.request('move comment', { ifIdle: true }), { sent: false, reason: 'starting' });
   assert.deepEqual(session.chatMessages, []);
+  assert.deepEqual(session.request('follow-up request'), { sent: true, queued: true });
+  assert.equal(session.pending, 'initial coach prompt After that: follow-up request');
+  assert.deepEqual(session.chatMessages.map(m => m.text), ['follow-up request']);
+});
+
+test('the chat view: the coach learns of it with the next message, and that it is off from its own coach_reply', () => {
+  const session = new terminal.CoachSession({ userId: USER, port: {}, mcpScript: MCP_SCRIPT });
+  session.state = 'running';
+  session.proc = {};
+  const typed = [];
+  session.type = line => typed.push(line) > 0;
+  try {
+    session.request('in the terminal');
+    assert.equal(session.awaiting, false, 'the terminal needs no reply through the tool');
+    session.setChatMode(true);
+    session.request('first');
+    session.request('second');
+    assert.equal(typed[0], 'in the terminal');
+    assert.match(typed[1], /^\[App\] I switched to the chat view: .* My message: first$/);
+    assert.equal(typed[2], 'second', 'told once');
+    assert.equal(session.chatMessages.at(-2).text, 'first', 'the student sees only their own words');
+    assert.match(session.chatReply('**Yes**'), /^Shown to the student/);
+    session.setChatMode(false);
+    assert.match(session.chatReply('**No**'), /reads the terminal now/);
+    session.setChatMode(true);
+    session.request('third');
+    assert.match(typed[3], /switched to the chat view/, 'told again after it was told otherwise');
+  } finally {
+    session.kill();
+  }
+});
+
+test('the chat view points to the terminal when no reply came and it stands still; a reply takes that back', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const session = new terminal.CoachSession({ userId: USER, port: {}, mcpScript: MCP_SCRIPT });
+  session.state = 'running';
+  session.proc = {};
+  session.type = () => true;
+  session.setChatMode(true);
+  session.request('question');
+  t.mock.timers.tick(9000);
+  session.watchQuiet(); // (output: the coach is at work)
+  t.mock.timers.tick(9000);
+  assert.equal(session.status().chatWaiting, false);
+  t.mock.timers.tick(1500);
+  assert.equal(session.status().chatWaiting, true);
+  session.chatReply('here it is');
+  assert.equal(session.status().chatWaiting, false);
+  t.mock.timers.tick(60_000);
+  assert.equal(session.status().chatWaiting, false, 'nothing is waited for after the reply');
 });
 
 test('idle-only chat requests are rejected while normal app requests preserve CLI input behavior', () => {
@@ -481,8 +530,7 @@ test('each coach starts with the plymentor MCP server and only its tools', () =>
     assert.match(codex, /mcp_servers\.plymentor\.command=/);
     assert.match(codex, /mcp_servers\.plymentor\.env\.PLYMENTOR_TOKEN="a{48}"/);
     assert.match(codex, /-s read-only/);
-    assert.match(codex, /-c approval_policy="on-request"/, 'Codex uses supported approval_policy');
-    assert.doesNotMatch(codex, /\buntrusted\b/, 'Codex does not pass obsolete untrusted approval value');
+    assert.match(codex, /-a untrusted/, 'Codex asks before commands');
     const agy = cli.launchCommand('gemini', opts);
     const agyHome = agy.env.USERPROFILE;
     assert.ok(JSON.parse(readFileSync(join(agyHome, '.gemini', 'config', 'mcp_config.json'), 'utf8')).mcpServers.plymentor);

@@ -12,8 +12,8 @@ export const MAX_CHAT_TOTAL_CHARS = 400_000;
  * Falls back visibly to CLI when the provider cannot support the harness or when interactive
  * terminal sign-in is required.
  */
-export function resolveCoachView({ preferredMode = 'harness', status = {}, providerInfo = null } = {}) {
-  const mode = COACH_MODES.includes(preferredMode) ? preferredMode : 'harness';
+export function resolveCoachView({ preferredMode = 'cli', status = {}, providerInfo = null } = {}) {
+  const mode = COACH_MODES.includes(preferredMode) ? preferredMode : 'cli';
   if (mode === 'cli') return { mode: 'cli', fallbackReason: null };
   if (providerInfo && providerInfo.harness === false) return { mode: 'cli', fallbackReason: 'unsupported-provider' };
   if (status?.signIn) return { mode: 'cli', fallbackReason: 'sign-in' };
@@ -57,6 +57,8 @@ export function normalizeChatSnapshot(messages) {
   return list;
 }
 
-export function canSendHarnessInput({ cantAsk = false, busy = false, starting = false } = {}) {
-  return !cantAsk && !busy && !starting;
+/** Whether the chat view may send now. (While the coach starts, yes: the message waits for it. While it works, no: what
+ *  is typed then could answer a question of its program that the chat view does not show.) */
+export function canSendHarnessInput({ cantAsk = false, busy = false } = {}) {
+  return !cantAsk && !busy;
 }

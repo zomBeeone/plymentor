@@ -92,6 +92,11 @@ async function handle(text) {
     say(`save_report: ${saved.text}`);
     return;
   }
+  if (/answer in the chat/i.test(text)) {
+    const r = await call('coach_reply', { markdown: '## The centre\nPlay **1. e4** and take space.\n\n```board\nfen: rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1\ncaption: After 1. e4\n```' });
+    say(`chat reply: ${/^Shown to the student/.test(r.text) ? 'shown' : /reads the terminal now/.test(r.text) ? 'terminal' : r.text.slice(0, 60)}`);
+    return;
+  }
   if (/make me a report/i.test(text)) {
     // adds a report of its own to the Reports screen, written at once
     const r = await call('create_report', { title: 'Report by the coach', markdown: '## Overview\nA report the fake coach added by itself.' });

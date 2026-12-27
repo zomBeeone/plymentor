@@ -25,10 +25,10 @@ after(() => {
   rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
-test('coachMode persistent preference defaults to harness and persists cli/harness', () => {
-  assert.equal(store.readSettings(USER).coachMode, 'harness');
+test('coachMode persistent preference defaults to the terminal and persists cli/harness', () => {
+  assert.equal(store.readSettings(USER).coachMode, 'cli', 'nobody is moved to the chat view by an update');
   assert.equal(store.normalizeSettings({ coachMode: 'cli' }).coachMode, 'cli');
-  assert.equal(store.normalizeSettings({ coachMode: 'invalid' }).coachMode, 'harness');
+  assert.equal(store.normalizeSettings({ coachMode: 'invalid' }).coachMode, 'cli');
   const updated = store.updateSettings(USER, { coachMode: 'cli' });
   assert.equal(updated.coachMode, 'cli');
   assert.equal(store.readSettings(USER).coachMode, 'cli');
@@ -157,21 +157,23 @@ test('codex assistant replies and user messages are preserved with safe role han
   assert.equal(state.coachChat[2].role, 'user');
 });
 
-test('buildCliInstructions includes the mandatory coach_reply rule', async () => {
+test('the coach is told to use coach_reply only while the chat view is on, and to write a reply once', async () => {
   const { buildCliInstructions } = await import('../../shared/prompts.js');
-  const instructions = buildCliInstructions({ language: 'English', profile: {}, voiceOn: false });
-  assert.match(instructions, /before ending every response/i);
-  assert.match(instructions, /coach_reply/);
-  assert.match(instructions, /brief answers and follow-ups/i);
-  assert.match(instructions, /do not rely on plain terminal text in Chat mode/i);
+  const off = buildCliInstructions({ language: 'English', profile: {} });
+  assert.match(off, /the chat view is OFF/);
+  assert.match(off, /While it is off, never call coach_reply/);
+  const on = buildCliInstructions({ language: 'English', profile: {}, chatOn: true });
+  assert.match(on, /the chat view is ON/);
+  assert.match(on, /Do not write the reply in the terminal as well/);
+  assert.match(on, /```board block/);
 });
 
-test('harness input is disabled while the coach is busy or still starting', async () => {
+test('the chat view sends nothing while the coach works, but does while it starts (the message waits)', async () => {
   const { canSendHarnessInput } = await import('../../shared/coachHarness.js');
   assert.equal(canSendHarnessInput({ cantAsk: false, busy: false, starting: false }), true);
   assert.equal(canSendHarnessInput({ cantAsk: true, busy: false, starting: false }), false);
   assert.equal(canSendHarnessInput({ cantAsk: false, busy: true, starting: false }), false);
-  assert.equal(canSendHarnessInput({ cantAsk: false, busy: false, starting: true }), false);
+  assert.equal(canSendHarnessInput({ cantAsk: false, busy: false, starting: true }), true);
 });
 
 test('coachTerm handles chat-snapshot, chat, tool-activity, chat-reset, and setCoachMode', async () => {

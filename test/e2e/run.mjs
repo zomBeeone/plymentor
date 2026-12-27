@@ -282,6 +282,30 @@ async function main() {
     assert(/Najdorf/.test(mem), 'the notes are in the data folder');
   });
 
+  await step('the chat view: formatted replies, the way to the terminal when none came, and back', async () => {
+    const mode = label => page.click('.coach-mode-toggle button', label);
+    const write = async line => {
+      await page.waitFor(`(t => t && !t.disabled)(document.querySelector('.harness-compose textarea'))`, { what: 'the message box' });
+      await page.eval(`(t => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ${JSON.stringify(line)}); t.dispatchEvent(new Event('input', { bubbles: true })); return true; })(document.querySelector('.harness-compose textarea'))`);
+      await sleep(200);
+      await page.eval(`document.querySelector('.harness-compose textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+    };
+    assert(await page.eval(`!document.querySelector('.harness-wrap') && !!document.querySelector('.term-wrap')`), 'the terminal is the default');
+    await mode('Chat');
+    await write('Please answer in the chat');
+    await page.waitFor(`document.querySelector('.msg.coach .md strong')?.innerText === '1. e4'`, { timeout: 15000, what: 'the formatted reply' });
+    await page.waitFor(`document.querySelectorAll('.msg.coach .diagram cg-board piece').length === 32`, { what: 'the diagram' });
+    assert((await text(page, '.msg.user')) === 'Please answer in the chat', 'the student’s words, without the app’s notice');
+    await page.screenshot(join(TMP, 'chat-view.png')).catch(() => {});
+    await write('Forget the chat once');
+    await page.waitFor(`/answered in the terminal/.test(document.querySelector('.coach-fallback-banner')?.innerText || '')`, { timeout: 20000, what: 'the way to the terminal' });
+    await page.screenshot(join(TMP, 'chat-waiting.png')).catch(() => {});
+    await page.click('.coach-fallback-banner button', 'Open the terminal');
+    await page.waitFor(`[...document.querySelectorAll('.xterm-helper-textarea')].some(t => t.offsetParent) && !document.querySelector('.harness-wrap')`, { what: 'the terminal again' });
+    await ask(page, 'Please answer in the chat');
+    await page.waitFor(`/chat reply: terminal/.test(document.querySelector('.xterm-rows')?.innerText || '')`, { timeout: 15000, what: 'the coach told that the student reads the terminal' });
+  });
+
   await step('import games by pasting a PGN', async () => {
     await go(page, '#/games');
     // (the coach terminal has a hidden textarea of its own: look inside the import panel)

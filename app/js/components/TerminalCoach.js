@@ -1,6 +1,6 @@
-// The coach panel: a toggle between the polished chat-style harness viewer (default) and the direct CLI terminal
-// (Claude Code, Codex, Antigravity CLI, or custom model server). Direct CLI remains accessible for sign-in,
-// provider-native controls, and troubleshooting. Voice reading (CoachVoice.js) and quick-request buttons work in both.
+// The coach panel: the live terminal of the coach session (Claude Code, Codex or Antigravity CLI, run by the app on the
+// student's computer; the default), or the chat view, which shows the replies the coach sends with coach_reply as
+// formatted text. The terminal shows by itself for signing in, and the chat view points to it when no reply came. Voice reading (CoachVoice.js) and quick-request buttons work in both.
 import { html, useEffect, useRef, useState } from '../../vendor/preact.js';
 import { useStore, toast } from '../store.js';
 import { cls } from '../util.js';
@@ -72,7 +72,7 @@ export function TerminalCoach(props) {
   const label = st.label || s.host?.providers?.[s.host?.settings?.provider]?.label || 'Coach';
   const name = st.name || s.host?.providers?.[st.provider]?.name || label;
   const providerInfo = s.host?.providers?.[st.provider] || s.host?.providers?.[s.host?.settings?.provider] || null;
-  const preferredMode = s.host?.settings?.coachMode || 'harness';
+  const preferredMode = s.host?.settings?.coachMode || 'cli';
   const { mode: effectiveMode, fallbackReason } = resolveCoachView({ preferredMode, status: st, providerInfo });
   const harnessSupported = providerInfo?.harness !== false;
 
@@ -112,7 +112,7 @@ export function TerminalCoach(props) {
   const quick = (props.quick || []).filter(Boolean);
   const blocked = st.state !== 'running';
   const cantAsk = ['missing', 'connecting', 'offline', 'outdated'].includes(st.state); // otherwise a request (re)starts the session
-  const harnessInputDisabled = !canSendHarnessInput({ cantAsk, busy: st.busy, starting: st.starting });
+  const harnessInputDisabled = !canSendHarnessInput({ cantAsk, busy: st.busy });
   const voiceOn = !!s.settings?.voice?.enabled;
 
   const handlePosition = d => {
@@ -199,6 +199,12 @@ export function TerminalCoach(props) {
         </button>`}
       </div>
       ${fallbackText && html`<div class="coach-fallback-banner" role="status">${fallbackText}</div>`}
+      ${effectiveMode === 'harness' &&
+      st.chatWaiting &&
+      html`<div class="coach-fallback-banner" role="status">
+        <span class="grow">${name} answered in the terminal, or is waiting for you there.</span>
+        <button class="btn small" onClick=${() => setCoachMode('cli')}>Open the terminal</button>
+      </div>`}
       ${effectiveMode === 'cli'
         ? html`<div class="term-wrap">
             <div class="term-box" ref=${box} onClick=${focusTerminal}></div>
@@ -237,13 +243,13 @@ export function TerminalCoach(props) {
         ${offerStart &&
         html`<div class="start-training">
           <button class="btn primary" title="Your coach greets you, recalls what it knows about you and looks at your board" onClick=${startTraining}>▶ Start training with ${name}</button>
-          ${st.signIn && html`<span>Sign in to ${name} in the terminal above — it opens your browser for it. Training then starts by itself.</span>`}
+          ${st.signIn && html`<span>Sign in to ${name} in the terminal above — it opens your browser. Training then starts by itself.</span>`}
         </div>`}
         ${effectiveMode === 'harness' &&
         html`<div class="harness-compose">
           <textarea
             value=${draft}
-            disabled=${harnessInputDisabled}
+            disabled=${cantAsk}
             placeholder=${cantAsk ? 'Coach is not ready…' : `Message ${name}…`}
             onInput=${e => setDraft(e.target.value)}
             onKeyDown=${e => {
@@ -263,7 +269,7 @@ export function TerminalCoach(props) {
               q =>
                 html`<button
                   class="btn"
-                  disabled=${harnessInputDisabled}
+                  disabled=${effectiveMode === 'harness' ? harnessInputDisabled : cantAsk}
                   onClick=${() =>
                     coachRequest(
                       q.task

@@ -133,8 +133,7 @@ export class CoachHost {
     if (name === 'coach_reply') {
       const markdown = String(args.markdown ?? '').trim();
       if (!markdown) return { content: 'Reply markdown is empty.', isError: true };
-      session.addChatMessage?.({ role: 'assistant', text: markdown, provider: session.provider });
-      return { content: 'Reply delivered to the student in the chat view.', isError: false };
+      return { content: session.chatReply(markdown), isError: false };
     }
     if (session.pages?.size) this.broadcastToUser(session, { t: 'tool-activity', name, label: toolLabel(name, args), ts: Date.now() });
     if (name === 'database_explorer' || name === 'get_database_game') return this.databaseTool(name, args);
@@ -215,6 +214,7 @@ export class CoachHost {
         const next = updateSettings(s.userId, m.patch && typeof m.patch === 'object' ? m.patch : {});
         this.broadcastToUser(s, { t: 'settings', settings: next });
         if (next.provider !== before.provider) s.providerChanged();
+        if (next.coachMode !== before.coachMode) s.setChatMode(next.coachMode === 'harness');
         return next;
       },
       'memory-get': s => ({ text: readMemory(s.userId), file: memoryPath(s.userId) }),

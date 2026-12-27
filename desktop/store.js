@@ -48,7 +48,7 @@ function readJson(file) {
 // ---------------------------------------------------------------------------------------------
 // Settings
 
-const DEFAULTS = { provider: 'claude-code', coachMode: 'harness', initialPrompt: '', models: { 'claude-code': '', codex: '', gemini: '', other: '' }, server: { url: '', key: '' } };
+const DEFAULTS = { provider: 'claude-code', coachMode: 'cli', initialPrompt: '', models: { 'claude-code': '', codex: '', gemini: '', other: '' }, server: { url: '', key: '' } };
 // Model names are passed to the CLI as one argument; keep them to plain identifiers.
 const MODEL_RE = /^[\w.:@/[\]-]{0,80}$/;
 // "Another model": the address of its model server, and the key when it needs one — both go only into the coach

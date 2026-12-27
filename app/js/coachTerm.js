@@ -239,7 +239,7 @@ export function handleCoachMessage(m) {
       if (m.busy && !state.coachStatus?.busy) coachTurn(); // (the coach began working on something new)
       if (m.state !== 'running') forgetLooks();
       if (!m.busy) setState({ coachActivity: null });
-      setStatus({ state: m.state, starting: m.starting, busy: m.busy, provider: m.provider, label: m.label, name: m.name, signIn: m.signIn, offerStart: m.offerStart, message: m.message });
+      setStatus({ state: m.state, starting: m.starting, busy: m.busy, provider: m.provider, label: m.label, name: m.name, signIn: m.signIn, offerStart: m.offerStart, chatWaiting: !!m.chatWaiting, message: m.message });
       return;
     case 'settings':
       setState(s => ({ host: { ...(s.host || {}), settings: m.settings } }));
