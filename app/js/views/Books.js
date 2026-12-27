@@ -676,7 +676,7 @@ function Reader({ id }) {
       </div>
       ${split.board}
       ${side === 'coach'
-        ? html`<div class="book-coach" onPointerDown=${e => e.target.closest('.term-box, .quick') && hold()}>
+        ? html`<div class="book-coach" onPointerDown=${e => e.target.closest('.term-box, .harness-wrap, .harness-compose, .quick') && hold()}>
             <${CoachPanel} small tabs=${tabs} quick=${quick} />
           </div>`
         : html`<div class="panel grow">

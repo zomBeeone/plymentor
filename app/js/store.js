@@ -15,6 +15,8 @@ export const state = {
   // the coach (run by the app's coach host): { state: offline | connecting | outdated | idle | running | exited |
   // missing | error, busy, starting, provider, label, message }
   coachStatus: null,
+  coachChat: [], // bounded chat messages in the coach harness [{ id, role, text, kind?, provider?, ts }]
+  coachActivity: null, // current tool activity label while coach is busy
   host: null, // the coach host's details { version, providers, settings, defaultInitialPrompt, home } once connected
   coachSpeaking: false, // the coach's voice is playing (voice.js)
 };

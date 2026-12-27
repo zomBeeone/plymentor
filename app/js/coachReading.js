@@ -1,5 +1,6 @@
 // The coach's voice, read like a book: what the coach says with its speak tool — a whole reply, however long — is a
-// text the student listens to as in the Book reader (components/CoachVoice.js shows it in the coach panel): the
+// text the student listens to as in the Book reader (components/CoachVoice.js shows it in the coach panel; in the chat
+// view the reply itself is read, in its message: components/ChatReply.js): the
 // sentence being said is marked; the reading pauses and goes on, goes a sentence back or on, starts from any sentence
 // clicked or from anywhere on its slider, at 1–2×; the coach's earlier texts stay, to be heard again from where they
 // were left. A reply the coach says in parts — its texts of one turn — is read part after part: a part said while one
@@ -170,23 +171,33 @@ export class CoachReading {
   }
 
   /**
+   * The text of a chat message (see coachWrites) — made now for one that has none (from before the window was loaded, or
+   * too old to be kept), its moves followed from the board as it is: with `board` —, or null.
+   */
+  textOf(m, board = null) {
+    const msg = msgKey(m);
+    const t = this.texts.find(x => x.msg === msg);
+    return t || (board && this.add(m.text, { play: false, board, msg, alone: true })) || null;
+  }
+
+  /**
    * What the coach said: a text of its own, read now — or, said in the turn of the text being read (or paused in), after
    * the turn's texts before it (a long reply said in parts: the reading goes on into it; ▶ after a pause). play false:
    * kept and shown, not read (the Book reader). board: the screen's board the moves are played on (see coachSays).
-   * Returns the text, or null when there is nothing to say in it.
+   * msg: the chat message it is; alone: no part of a turn. Returns the text, or null when there is nothing to say in it.
    */
-  add(raw, { play = true, board = null } = {}) {
+  add(raw, { play = true, board = null, msg = null, alone = false } = {}) {
     const b = board?.() || null;
     const prev = this.texts.at(-1) || null;
     // (the next part of a reply, the coach having put nothing on the board since, on the same game: its moves go on from
     // where the part before left them, as in one text — another turn's, or after a set_board, from the board as it is)
-    const chained = !!prev?.follower && prev.turn === turn && prev.shown === shown && b?.moves !== false && b?.tree === prev.from.tree;
+    const chained = !alone && !!prev?.follower && prev.turn === turn && prev.shown === shown && b?.moves !== false && b?.tree === prev.from.tree;
     const from = chained ? prev.from : b?.tree && b.node && b.moves !== false ? { tree: b.tree, node: b.node } : null;
     const follower = chained ? prev.follower : from ? coachFollower(from) : null;
     const doc = speechDoc(raw, { follow: follower && (blocks => follower.follow(blocks)) });
     partsOf(doc);
     if (!doc.sentences.some(s => s.parts.length)) return null;
-    const t = { ...doc, id: ++ids, turn, shown, heard: false, at: { s: 0, p: 0 }, board, from, follower, prior: chained ? prev : null, node: chained ? null : from?.node || null, fen: b?.node?.fen || null };
+    const t = { ...doc, id: ++ids, msg, turn: alone ? -ids : turn, shown, heard: alone, at: { s: 0, p: 0 }, board, from, follower, prior: chained ? prev : null, node: chained ? null : from?.node || null, fen: b?.node?.fen || null };
     const now = this.text;
     this.texts.push(t);
     this.trim();
@@ -542,6 +553,14 @@ export class CoachReading {
 
 export const coachReading = new CoachReading();
 
+/** The student played a move: the voice stops, so that the board stays theirs (▶ goes on from there). */
+export function studentPlayed() {
+  coachReading.pause();
+}
+
+/** (a message's number begins again with the app: its time too) */
+const msgKey = m => `${m.id}/${m.ts}`;
+
 /** Re-renders the calling component whenever the coach's reading changes. */
 export function useCoachReading() {
   const [, force] = useState(0);
@@ -577,10 +596,24 @@ function unlock() {
  * the moves said are played on it.
  */
 export function coachSays(ev, board = null) {
-  if (!state.settings?.voice?.enabled || !ev.text) return;
+  if (state.settings?.voice?.enabled && ev.text) deliver(ev.text, board);
+}
+
+/**
+ * A reply in the chat view (`m`: its message), read aloud as it is while the voice is on. (Off: kept, with the board it
+ * was written on, for the student who switches the voice on and clicks a sentence.)
+ */
+export function coachWrites(m, board = null) {
+  if (!m?.text) return;
+  if (state.settings?.voice?.enabled) return deliver(m.text, board, msgKey(m));
+  const t = coachReading.add(m.text, { play: false, board, msg: msgKey(m) });
+  if (t) t.heard = true; // (a reading of an earlier reply does not go on into it)
+}
+
+function deliver(text, board, msg = null) {
   const quiet = quietHere();
   const wait = !quiet && !mayPlay();
-  const t = coachReading.add(ev.text, { play: !quiet && !wait, board });
+  const t = coachReading.add(text, { play: !quiet && !wait, board, msg });
   if (!wait || !t) return;
   if (!blocked) {
     window.addEventListener('pointerdown', unlock, true);

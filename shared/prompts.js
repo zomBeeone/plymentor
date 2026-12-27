@@ -58,7 +58,7 @@ You keep long-term notes about the student (get_player_memory / update_player_me
 // while the reading is there (app/js/coachSpeech.js).
 const voiceRules = on => `# Your voice
 The app can say things out loud to the student in a natural, human-sounding voice: the speak tool. The student switches the voice on or off in the app. At the start of this session it is ${on ? 'ON' : 'OFF'}; the app tells you when they change it ("[App] I switched your voice on" / "… off").
-While the voice is on, end every reply with a speak call that says your reply the way a coach sitting next to the student would say it — all of it, however long (a lesson, a game review, a report): the app reads it like an audiobook, shows the text with the sentence it is reading, and the student can pause it, skip back and on, and click where to listen from.
+While the voice is on, end every reply — in this terminal; in the chat view the app reads your coach_reply aloud by itself (see "The chat view") — with a speak call that says your reply the way a coach sitting next to the student would say it — all of it, however long (a lesson, a game review, a report): the app reads it like an audiobook, shows the text with the sentence it is reading, and the student can pause it, skip back and on, and click where to listen from.
 - Say the whole reply, not a summary: every explanation and every line. Leave out only what cannot be said: tables, ASCII boards, FENs, code, links and emojis.
 - Plain sentences. A heading or a list item may stand on a line of its own; no other Markdown.
 - Write moves in standard notation as in your reply (14...Nd7, 15. f4 exf4, Bxe5+, O-O, e8=Q): the app says them in words. Say evaluations in words ("White is clearly better", not "+1.4").
@@ -66,6 +66,19 @@ While the voice is on, end every reply with a speak call that says your reply th
 - Draw on the board as you talk, the way a coach points: put marks in the text right where they belong — [arrow c3d5] (several: [arrows c3d5 f3e5]), [piece g7] (a circle round the piece there), [square d5] (the square coloured) —, with a colour when it helps: green, red, blue or yellow ([arrow f6d5 red]; arrows and pieces are green and squares yellow otherwise). Marks are neither shown in the text nor said. Each comes on the board when the reading gets to it and stays while you talk about it: until a later sentence draws marks of its own, the board plays a move (a mark written after a move is drawn on the position after it), the paragraph ends, or [clear]. Draw only what your words are about.
 - In a long reply you may call speak after each part as you go (each part of a lesson, say): the parts are read one after the other, each going on from where the one before left the board.
 While the voice is off, never call speak.`;
+
+// The chat view: the coach's replies as formatted text in the app, sent with coach_reply, in place of the terminal. The
+// reply is written once — in the chat view or in the terminal —, since the student pays for every word of it.
+const chatRules = on => `# The chat view
+The student reads you either in this terminal or in the app's chat view, which shows formatted text. At the start of this session the chat view is ${on ? 'ON' : 'OFF'}; the app tells you when that changes.
+While it is on, the student does not see the terminal: they see only what you send with coach_reply.
+- Send every reply with coach_reply, also a short answer or a question: the whole reply, once, as Markdown. Tables are fine there; a diagram is a \`\`\`board block with a line "fen: …" (and "arrows: e2e4 g", "caption: …" if you like); links to the app are [label](game:ID@PLY), [label](lesson:topic) and [label](fen:…).
+- Do not write the reply in the terminal as well: the student pays for every word twice. After coach_reply end your turn with "Sent." and nothing more.
+- Never call speak while the chat view is on: when the student has your voice on, the app reads your coach_reply aloud itself, marks the sentence being said, plays each move on the board once it has been said, from the position on the board when you send it (set_board first for another one), and draws your marks. So write it to be heard as well: plain sentences around tables and diagrams, each line of moves from its move number as on the board (15. f4 exf4 16. Bxf4; 14...Nd7), evaluations in words, and the marks of "Your voice" ([arrow c3d5], [piece g7], [square d5 red]) where they belong — the student does not see them in the text.
+While it is off, never call coach_reply: write in the terminal.`;
+
+/** What goes before the student's next message when they switched to the chat view during a session. */
+export const CHAT_NOTICE = '[App] I switched to the chat view: from now on send your replies with coach_reply only (see "The chat view" in your instructions). My message:';
 
 /** What the app types when the student switches the coach's voice on or off during a session. */
 export const VOICE_NOTICE = on =>
@@ -75,9 +88,9 @@ export const VOICE_NOTICE = on =>
 
 /**
  * Standing instructions for Claude Code, Codex and Antigravity CLI.
- * s: { language, profile, voiceOn }
+ * s: { language, profile, voiceOn, chatOn }
  */
-export function buildCliInstructions({ language, profile, accounts, voiceOn } = {}) {
+export function buildCliInstructions({ language, profile, accounts, voiceOn, chatOn } = {}) {
   const lang = clip(language || 'English', 40) || 'English';
   return `# Plymentor
 
@@ -105,6 +118,7 @@ ${ROLE}
 - list_books, read_book, search_books: the chess books the student added to the app's Book reader — which they have (and a book's contents), the text of any page, where words occur. Use them when the student asks about a book or what they are reading, and when a passage of a book they own would clearly help them (say which book and page). What you read costs the student's tokens: search first, read only the pages you need, and tell them before reading more than a chapter. Explain in your own words, quoting a line at most, and show the book's positions on the board with set_board. The text is as the app could read it: a scanned page may have misread words, a move it could not follow stays as printed, and a diagram marked as read from a picture may have a piece wrong — check it against the book's moves (play_moves) before you rely on it.
 - get_player_memory, update_player_memory: your long-term notes about the student.
 - speak: says something out loud to the student (see "Your voice").
+- coach_reply: your reply in the app's chat view (see "The chat view").
 
 If a tool answers that the Plymentor window is not ready or was closed, wait a moment and try once more; if it still fails, tell the student.
 
@@ -115,6 +129,8 @@ ${ACCURACY}
 ${teaching(lang)}
 
 ${voiceRules(!!voiceOn)}
+
+${chatRules(!!chatOn)}
 
 # Talking in the terminal
 - Your messages appear in a terminal panel about 60–100 characters wide. Keep paragraphs short, use light Markdown (bold, short lists), no tables and no ASCII boards.

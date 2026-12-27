@@ -59,6 +59,46 @@ function takeMarks(text) {
   return { text: trimmed, draws: draws.filter(d => d.items.length) };
 }
 
+// (in a whole text: the space before a mark on its line only — a paragraph stays one —, and not a link named like a mark)
+const SHOWN_MARK = new RegExp(`[ \\t]*${MARK.source.replace(/^\\s\*/, '')}(?!\\()`, 'gi');
+/** A reply's Markdown without the coach's marks, as the chat view shows it (code, and links named like a mark, as they are). */
+export const withoutMarks = raw =>
+  String(raw ?? '')
+    .split(/(```[\s\S]*?(?:```|$))/)
+    .map((s, i) => (i % 2 ? s : s.replace(SHOWN_MARK, '')))
+    .join('');
+
+const lettersIn = s => s.replace(/[^\p{L}\p{N}]+/gu, '');
+const REACH = 400; // (letters the page may have between two sentences: more is another place with the same words)
+
+/**
+ * Where a text's sentences (speechDoc) are among `letters`, the letters and digits of the text as the page shows it — its
+ * Markdown made into elements: signs, bullets, a list's numbers and a table's lines may be missing or different there. For
+ * each sentence { start, end, place(pos): where the place `pos` of its block's text is }, or null (not found).
+ */
+export function placeSentences({ blocks, sentences }, letters) {
+  let at = 0;
+  const near = words => {
+    const i = words ? letters.indexOf(words, at) : -1;
+    return i >= 0 && i - at <= REACH ? i : -1;
+  };
+  return sentences.map(s => {
+    const { text } = blocks[s.block];
+    const words = lettersIn(text.slice(s.start, s.end));
+    let skip = 0;
+    let i = near(words);
+    if (i < 0) {
+      // ("1. e4 e5 2. Nf3 …" at a line's start: a list to Markdown, its number not in the text)
+      skip = /^\d*/.exec(words)[0].length;
+      i = skip ? near(words.slice(skip)) : -1;
+    }
+    if (i < 0) return null;
+    const end = i + words.length - skip;
+    at = end;
+    return { start: i, end, place: pos => Math.max(i, Math.min(end, i - skip + lettersIn(text.slice(s.start, pos)).length)) };
+  });
+}
+
 // ---------------------------------------------------------------------------------------------
 // Blocks: the text without its Markdown
 

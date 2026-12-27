@@ -12,12 +12,13 @@ import { post } from './api.js';
 import { setState, state, toast } from './store.js';
 import { navigate, parseHash } from './router.js';
 import { stopSpeaking } from './voice.js';
-import { coachSays, coachTurn, coachShowed } from './coachReading.js';
+import { coachSays, coachWrites, coachTurn, coachShowed } from './coachReading.js';
 import { engineSwitches, setEngineSwitch, engineArrowChoices } from './engine.js';
 import { maiaSwitches, setMaiaSwitch, maiaRating, setMaiaRating, maiaArrowChoices } from './maia.js';
 import { COACH_PROTOCOL, APP_VERSION } from '../../shared/protocol.js';
 import { CLI_TASKS } from '../../shared/prompts.js';
 import { SCREENS, ENGINE_LABELS, BOOK_TOOLS } from '../../shared/tools.js';
+import { appendBoundedChat, normalizeChatSnapshot } from '../../shared/coachHarness.js';
 import { bookTool } from './books/coach.js';
 import { INITIAL_FEN, tryPos, fenOf, moveFromUci, makeSan, formatSanLine } from './chess.js';
 
@@ -183,7 +184,7 @@ async function connect() {
     } catch {
       return;
     }
-    onMessage(m);
+    handleCoachMessage(m);
   };
   port.onclose = () => socket.close(); // the host went away (the app is closing)
   // The host answers at once with the coach's status; a connection without an answer is useless: start a new one.
@@ -222,7 +223,7 @@ function scheduleReconnect() {
   retryTimer = setTimeout(connect, Math.min(15_000, 1000 * 2 ** Math.min(retry++, 4)));
 }
 
-function onMessage(m) {
+export function handleCoachMessage(m) {
   switch (m.t) {
     case 'welcome':
       if (m.protocol !== COACH_PROTOCOL) {
@@ -231,27 +232,48 @@ function onMessage(m) {
         return;
       }
       setState({ host: { version: m.version, providers: m.providers || {}, settings: m.settings || {}, defaultInitialPrompt: m.defaultInitialPrompt || '', home: m.home || '' } });
-      if (m.windowsPty && !term.options.windowsPty) term.options.windowsPty = m.windowsPty;
+      if (m.windowsPty && term && !term.options.windowsPty) term.options.windowsPty = m.windowsPty;
       if (host) refit();
       return;
     case 'status':
       if (ws) ws.ready = true;
       if (m.busy && !state.coachStatus?.busy) coachTurn(); // (the coach began working on something new)
       if (m.state !== 'running') forgetLooks();
-      setStatus({ state: m.state, starting: m.starting, busy: m.busy, provider: m.provider, label: m.label, name: m.name, signIn: m.signIn, offerStart: m.offerStart, message: m.message });
+      if (!m.busy) setState({ coachActivity: null });
+      setStatus({ state: m.state, starting: m.starting, busy: m.busy, provider: m.provider, label: m.label, name: m.name, signIn: m.signIn, offerStart: m.offerStart, chatWaiting: !!m.chatWaiting, message: m.message });
       return;
     case 'settings':
       setState(s => ({ host: { ...(s.host || {}), settings: m.settings } }));
       return;
+    case 'chat-snapshot':
+      setState({ coachChat: normalizeChatSnapshot(m.messages), coachActivity: null });
+      return;
+    case 'chat-reset':
+      setState({ coachChat: [], coachActivity: null });
+      return;
+    case 'chat':
+      setState(s => ({
+        coachChat: appendBoundedChat(s.coachChat, m.message),
+        ...(m.message?.role === 'assistant' ? { coachActivity: null } : {}),
+      }));
+      // the reply is read aloud itself, from the board the coach's tools before it left
+      if (m.message?.role === 'assistant' && state.host?.settings?.coachMode === 'harness') {
+        const reply = state.coachChat.at(-1);
+        screenTools.then(() => coachWrites(reply, coachBoard));
+      }
+      return;
+    case 'tool-activity':
+      setState({ coachActivity: m.label ? { name: m.name, label: m.label, ts: m.ts } : null });
+      return;
     case 'out':
-      term.write(m.d, keepAtBottom);
+      term?.write(m.d, keepAtBottom);
       return;
     case 'snapshot':
-      term.reset();
-      term.write(m.d, keepAtBottom);
+      term?.reset();
+      term?.write(m.d, keepAtBottom);
       return;
     case 'reset':
-      term.reset();
+      term?.reset();
       forgetLooks(); // (a new session)
       return;
     case 'notice':
@@ -474,7 +496,7 @@ export const focusTerminal = () => term?.focus();
 // Requests from the app's buttons
 
 /** Asks the coach something on the student's behalf. task: a request template (shared/prompts.js); text: typed as is. */
-export async function coachRequest({ task, taskArgs, text, ifIdle = false } = {}) {
+export async function coachRequest({ task, taskArgs, text, displayText, ifIdle = false } = {}) {
   let line;
   if (task) {
     if (!Object.hasOwn(CLI_TASKS, task)) return { sent: false };
@@ -482,7 +504,7 @@ export async function coachRequest({ task, taskArgs, text, ifIdle = false } = {}
   } else line = String(text || '').trim();
   if (!line) return { sent: false };
   try {
-    const r = await hostRequest('prompt', { line, ifIdle }, { timeout: 15_000 });
+    const r = await hostRequest('prompt', { line, ifIdle, ...(displayText ? { displayText } : {}) }, { timeout: 15_000 });
     if (r.sent) coachTurn();
     if (!r.sent && !ifIdle) toast('The coach could not take the request right now.', 'error');
     return r;
@@ -490,6 +512,11 @@ export async function coachRequest({ task, taskArgs, text, ifIdle = false } = {}
     if (!ifIdle) toast(e.message, 'error');
     return { sent: false };
   }
+}
+
+/** Switches the persistent coach panel view mode ('harness' | 'cli') across all panels. */
+export function setCoachMode(coachMode) {
+  return hostRequest('settings-set', { patch: { coachMode } }).catch(e => toast(e.message, 'error'));
 }
 
 /** "Start training with …": the coach session's start-up prompt, now (not while the student still has to sign in). */

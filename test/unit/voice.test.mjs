@@ -33,8 +33,9 @@ globalThis.SpeechSynthesisUtterance = class {
 globalThis.location = { hash: '#/books/1a2b3c' };
 
 const { setState, state } = await import('../../app/js/store.js');
-const { coachSays, coachTurn, coachShowed, coachReading, marksHere } = await import('../../app/js/coachReading.js');
-const { speechDoc } = await import('../../app/js/coachSpeech.js');
+const { coachSays, coachTurn, coachShowed, coachReading, marksHere, coachWrites, studentPlayed } = await import('../../app/js/coachReading.js');
+const { speechDoc, placeSentences, withoutMarks } = await import('../../app/js/coachSpeech.js');
+
 const { Tree } = await import('../../app/js/tree.js');
 const { sanToUci } = await import('../../app/js/chess.js');
 const { reconcileNaturalVoice, voiceEngine } = await import('../../app/js/voice.js');
@@ -542,4 +543,65 @@ test('reconcileNaturalVoice ignores tokenizer/config-only cache and fails closed
     assert.equal(state.settings.voice.naturalDownloaded, false, c.name);
     assert.equal(voiceEngine(), 'browser', c.name);
   }
+});
+
+test('the chat view: a reply is read as it is; the student’s move stops the voice; a sentence clicked goes on; with the voice off it is kept', async () => {
+  setState({ settings: { language: 'English', voice: { enabled: true, engine: 'browser', rate: 1 } } });
+  reset();
+  globalThis.location.hash = '#/analysis';
+  const tree = new Tree();
+  let node = tree.root;
+  const board = () => ({ tree, node, show: n => (node = n), draw: null, moves: true });
+  const m = { id: 7, ts: 100, text: '## Plan\n\nPlay **1. e4** e5 [arrow e2e4] now.\n\nThen develop. And castle.' };
+  coachWrites(m, board);
+  assert.deepEqual(texts(), ['Plan']);
+  const t = coachReading.textOf(m);
+  assert.equal(coachReading.text, t);
+  await next();
+  assert.equal(texts().at(-1), 'Play 1. e4');
+  await next();
+  assert.equal(node.san, 'e4', 'the board plays the move once it has been said');
+  studentPlayed();
+  await flush();
+  const n = said.length;
+  assert.equal(coachReading.playing, false);
+  assert.equal(coachReading.held, true, '▶ Continue');
+  await next();
+  assert.equal(said.length, n, 'nothing more is said');
+  coachReading.seek(coachReading.texts.indexOf(t), 2, true);
+  await flush();
+  assert.equal(texts().at(-1), 'Then develop.');
+
+  // voice off: nothing said, but there to be listened to later — on its own
+  reset();
+  setState({ settings: { language: 'English', voice: { enabled: false, engine: 'browser', rate: 1 } } });
+  coachWrites({ id: 8, ts: 1, text: 'First reply.' }, board);
+  coachTurn();
+  coachWrites({ id: 9, ts: 1, text: 'Second reply.' }, board);
+  assert.equal(said.length, 0);
+  setState({ settings: { language: 'English', voice: { enabled: true, engine: 'browser', rate: 1 } } });
+  coachReading.show(coachReading.texts.indexOf(coachReading.textOf({ id: 8, ts: 1 })), true);
+  await flush();
+  await next();
+  assert.deepEqual(texts(), ['First reply.'], 'it does not run on into the next reply');
+  // a message from before the window was loaded has no text yet: made when it is clicked
+  assert.equal(coachReading.textOf({ id: 3, ts: 5, text: 'Older.' }), null);
+  assert.ok(coachReading.textOf({ id: 3, ts: 5, text: 'Older.' }, board));
+  reset();
+});
+
+test('the chat view: the coach’s marks are not shown, and each sentence is found in the formatted text', () => {
+  assert.equal(withoutMarks('One [arrow c3d5].\n\n[square d5 red] Two [lines of play](lesson:x).\n```board\nx [piece g7]\n```'), 'One.\n\n Two [lines of play](lesson:x).\n```board\nx [piece g7]\n```');
+  const raw = '## The Spanish\n\n1. e4 e5 2. Nf3 is the start.\n\n- **Black** defends [piece c6] with *2...Nc6*. Good!\n\n| Side | Plan |\n|---|---|\n| White | 3. Bb5 |\n\nGood! The end.';
+  const doc = speechDoc(raw);
+  // (as the page has it: the first line a list to Markdown, its "1." gone; the table's cells without commas)
+  const page = 'The Spanish e4 e5 2. Nf3 is the start. Black defends with 2...Nc6. Good! Side Plan White 3. Bb5 Good! The end.';
+  const letters = page.replace(/[^\p{L}\p{N}]+/gu, '');
+  const places = placeSentences(doc, letters);
+  assert.deepEqual(places.map(p => p && letters.slice(p.start, p.end)), ['TheSpanish', 'e4e52Nf3isthestart', 'Blackdefendswith2Nc6', 'Good', 'SidePlan', 'White3Bb5', 'Good', 'Theend']);
+  assert.ok(places[6].start > places[5].start, 'the second "Good!" is the later one');
+  const s = doc.sentences[1];
+  const move = doc.blocks[s.block].marks[2];
+  assert.equal(letters.slice(places[1].place(move.start), places[1].place(move.end)), '2Nf3', 'a move’s place in it');
+  assert.equal(placeSentences(doc, 'nothing of it').every(p => p === null), true);
 });

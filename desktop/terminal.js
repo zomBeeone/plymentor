@@ -9,8 +9,9 @@ import xtermHeadless from '@xterm/headless';
 import xtermSerialize from '@xterm/addon-serialize';
 import { PROVIDERS, isProvider, launchCommand, signedIn, windowsCommandLine } from './cli.js';
 import { readSettings } from './store.js';
-import { VOICE_NOTICE, DEFAULT_INITIAL_PROMPT, buildCliInstructions } from '../shared/prompts.js';
+import { VOICE_NOTICE, CHAT_NOTICE, DEFAULT_INITIAL_PROMPT, buildCliInstructions } from '../shared/prompts.js';
 import { stripHidden } from '../shared/untrusted.js';
+import { appendBoundedChat } from '../shared/coachHarness.js';
 
 // node-pty is native: it is loaded from node_modules at run time (unpacked from app.asar in the packaged app).
 const require = createRequire(import.meta.url);
@@ -47,6 +48,7 @@ const SETUP_SCREEN =
   /Do you trust|trust this (folder|directory|workspace)|Select login method|Sign in with ChatGPT|How would you like to authenticate|(Sign in|Login) with Google|Waiting for auth|Press Enter to continue|Choose the text style|Use Gemini API Key|Google OAuth|Google Cloud Project|authori[sz]ation (URL|code)|colou?r scheme|rendering mode|alt-?screen mode|Paste code here|Browser didn't open|url below to sign in|Opening browser|Security notes|Finish signing in/i;
 const FIRST_PROMPT_FALLBACK = 30_000; // type the first prompt even if the coach never listed the chess tools
 const SIGN_IN_CHECK = 3000; // while the student signs in (the first time), how often the app asks the CLI
+const CHAT_QUIET = 10_000; // the chat view got no reply and the terminal stands still this long: the answer (or a question) is there
 const OFFER_START_AFTER = 12_000; // "Start training with …" when the coach has not started working by then
 
 // Ollama runs a model with a short context unless told otherwise (4k tokens on graphics cards with less than 24 GB):
@@ -135,6 +137,73 @@ export class CoachSession {
     this.token = null; // the MCP bridge's secret for the running session
     this.modelServer = null; // the model server Claude Code talks to (ANTHROPIC_BASE_URL), when it is not Anthropic's
     this.contextChecked = false; // (whether that server gave its model context enough: once a session)
+    this.chatMessages = []; // bounded chat history for the harness view
+    this.chatSeq = 0;
+    this.chatMode = false; // the student reads the coach in the chat view, not in the terminal
+    this.chatTold = false; // whether this session's coach believes so
+    this.awaiting = false; // the chat view has something sent and no reply yet
+    this.chatWaiting = false; // … and the terminal stands still: the window points the student there
+    this.quietTimer = null;
+  }
+
+  /** The student switched between the chat view and the terminal. The coach is told with their next message (CHAT_NOTICE)
+   *  or, back in the terminal, by its next coach_reply (chatReply): no turn, and no tokens, for the switch itself. */
+  setChatMode(on) {
+    this.chatMode = !!on;
+    this.settled();
+    if (!on && this.voiceOn !== this.voiceTold) this.setVoice(this.voiceOn); // (switched in the chat view, where the coach need not know)
+  }
+
+  /** coach_reply: the coach's reply for the chat view. Returns what the coach is told. */
+  chatReply(markdown) {
+    this.addChatMessage({ role: 'assistant', text: markdown, provider: this.provider });
+    this.settled();
+    if (this.chatMode) return 'Shown to the student in the chat view. Do not write it again in the terminal.';
+    this.chatTold = false;
+    return 'The student reads the terminal now, not the chat view: write this reply there, and use coach_reply again only when the app says the chat view is on.';
+  }
+
+  /** Something was sent to the coach: the chat view waits for its reply. */
+  expectReply() {
+    this.settled();
+    if (!this.chatMode) return;
+    this.awaiting = true;
+    this.watchQuiet();
+  }
+
+  settled() {
+    clearTimeout(this.quietTimer);
+    this.quietTimer = null;
+    this.awaiting = false;
+    if (!this.chatWaiting) return;
+    this.chatWaiting = false;
+    this.broadcast(this.status());
+  }
+
+  /** (every output starts the wait again: a coach at work keeps its spinner turning) */
+  watchQuiet() {
+    clearTimeout(this.quietTimer);
+    this.quietTimer = setTimeout(() => {
+      this.quietTimer = null;
+      if (!this.awaiting || this.chatWaiting) return;
+      this.chatWaiting = true;
+      this.broadcast(this.status());
+    }, CHAT_QUIET);
+  }
+
+  /** The student's line, with the chat view's notice before it when the coach does not know of it yet. */
+  withChatNotice(line) {
+    if (!this.chatMode || this.chatTold) return line;
+    this.chatTold = true;
+    return oneLine(`${CHAT_NOTICE} ${line}`);
+  }
+
+  addChatMessage(msg) {
+    const entry = { ...msg, id: ++this.chatSeq, ts: msg?.ts ?? Date.now() };
+    this.chatMessages = appendBoundedChat(this.chatMessages, entry);
+    const saved = this.chatMessages.at(-1);
+    if (saved) this.broadcast({ t: 'chat', message: saved });
+    return saved;
   }
 
   status() {
@@ -149,6 +218,7 @@ export class CoachSession {
       busy: this.busy,
       signIn: this.signIn,
       offerStart: this.offerStart && !this.engaged,
+      chatWaiting: this.chatWaiting,
       message: this.message,
     };
   }
@@ -192,6 +262,7 @@ export class CoachSession {
       clearTimeout(timer);
       this.sendTo(ws, this.status());
       this.sendTo(ws, { t: 'snapshot', d: data || '' });
+      this.sendTo(ws, { t: 'chat-snapshot', messages: this.chatMessages });
       const q = ws.ccQueue;
       ws.ccQueue = null;
       for (const d of q) if (ws.readyState === 1) ws.send(d);
@@ -237,6 +308,8 @@ export class CoachSession {
     this.provider = provider;
     if (!isProvider(provider)) return this.setState('error', 'Unknown coach.');
     this.token = randomBytes(24).toString('hex');
+    this.chatMode = settings.coachMode === 'harness';
+    this.chatTold = this.chatMode; // (the standing instructions say so)
     let cmd;
     try {
       cmd = launchCommand(provider, {
@@ -246,7 +319,7 @@ export class CoachSession {
         mcpScript: this.mcpScript,
         model: settings.models[provider],
         server: settings.server,
-        instructions: buildCliInstructions({ language: this.language, profile: this.profile, accounts: this.accounts, voiceOn: this.voiceOn }),
+        instructions: buildCliInstructions({ language: this.language, profile: this.profile, accounts: this.accounts, voiceOn: this.voiceOn, chatOn: this.chatMode }),
       });
     } catch (e) {
       return this.setState('error', `Could not prepare ${PROVIDERS[provider].label}: ${e.message}`);
@@ -287,13 +360,16 @@ export class CoachSession {
     this.signInChecked = false;
     this.scheduleOffer();
     this.watchSignIn(gen);
+    this.chatMessages = [];
     this.broadcast({ t: 'reset' });
+    this.broadcast({ t: 'chat-reset' });
     this.setState('running');
     this.log(`${PROVIDERS[provider].label} started`);
     proc.onData(d => {
       if (gen !== this.generation) return;
       mirror.write(d);
       this.broadcast({ t: 'out', d });
+      if (this.awaiting && !this.chatWaiting) this.watchQuiet();
       this.scheduleScreenCheck();
     });
     proc.onExit(({ exitCode }) => {
@@ -301,6 +377,7 @@ export class CoachSession {
       this.proc = null;
       this.token = null;
       this.clearPending();
+      this.settled();
       this.setState('exited', `${PROVIDERS[provider].label} has ended${exitCode ? ` (exit code ${exitCode})` : ''}.`);
     });
   }
@@ -315,6 +392,10 @@ export class CoachSession {
     this.signInTimer = null;
     clearTimeout(this.offerTimer);
     this.offerTimer = null;
+    clearTimeout(this.quietTimer);
+    this.quietTimer = null;
+    this.awaiting = false;
+    this.chatWaiting = false;
     this.signIn = false;
     this.offerStart = false;
     this.clearPending();
@@ -375,7 +456,7 @@ export class CoachSession {
     }
     const text = this.pending;
     this.pending = null;
-    this.type(text);
+    if (this.type(text)) this.expectReply();
     this.broadcast(this.status());
   }
 
@@ -431,7 +512,7 @@ export class CoachSession {
   async startTraining() {
     if (this.state !== 'running' || !this.proc) {
       this.start();
-      return { sent: this.state === 'running', started: true };
+      return { sent: this.state === 'running' && !!this.proc, started: true };
     }
     if (this.signIn) {
       const gen = this.generation;
@@ -446,8 +527,10 @@ export class CoachSession {
     this.clearPending();
     this.offerStart = false;
     const sent = this.type(text);
+    if (sent) this.expectReply();
     this.scheduleOffer();
     this.broadcast(this.status());
+    if (sent) this.addChatMessage({ role: 'system', text: 'Sent the startup prompt to the coach.', kind: 'task' });
     return { sent };
   }
 
@@ -521,21 +604,31 @@ export class CoachSession {
    * A request from an app button. ifIdle: only when the coach is free (automatic move comments).
    * Returns { sent, started?, queued?, reason? }.
    */
-  request(line, { ifIdle = false } = {}) {
+  request(line, { ifIdle = false, displayText } = {}) {
     line = oneLine(line);
     if (!line) return { sent: false, reason: 'empty' };
+    const shown = oneLine(displayText || line) || line;
+    const kind = line.startsWith('[App]') ? 'task' : 'chat';
     if (this.state !== 'running') {
       if (ifIdle) return { sent: false, reason: 'not_running' };
       this.start({ request: line });
-      return { sent: this.state === 'running', started: true };
+      const sent = this.state === 'running' && !!this.proc;
+      if (sent) this.addChatMessage({ role: 'user', text: shown, kind });
+      return { sent, started: true };
     }
     if (this.pending) {
       if (ifIdle) return { sent: false, reason: 'starting' };
-      this.pending = oneLine(`${this.pending} After that: ${line}`);
+      this.pending = oneLine(`${this.pending} After that: ${this.withChatNotice(line)}`);
+      this.addChatMessage({ role: 'user', text: shown, kind });
       return { sent: true, queued: true };
     }
     if (ifIdle && this.busy) return { sent: false, reason: 'busy' };
-    return { sent: this.type(line) };
+    const sent = this.type(this.withChatNotice(line));
+    if (sent) {
+      this.addChatMessage({ role: 'user', text: shown, kind });
+      this.expectReply();
+    }
+    return { sent };
   }
 
   /**
@@ -552,6 +645,7 @@ export class CoachSession {
     this.voiceTimer = null;
     const on = this.voiceOn;
     if (this.state !== 'running' || !this.proc || on === this.voiceTold) return;
+    if (this.chatMode) return; // (the app reads the replies aloud itself: no turn for it; told when the terminal is back)
     if (this.pending) {
       this.pending = oneLine(`${this.pending} ${VOICE_NOTICE(on)}`);
       this.voiceTold = on;

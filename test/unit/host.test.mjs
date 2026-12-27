@@ -115,6 +115,118 @@ const req = (ws, type, data = {}) => {
   return waitMsg(ws, m => m.t === 'reply' && m.id === id && !m.event, 30000);
 };
 
+test('a request while the startup prompt is pending waits for the coach behind it; an automatic one is dropped', () => {
+  const session = new terminal.CoachSession({ userId: USER, port: {}, mcpScript: MCP_SCRIPT });
+  session.state = 'running';
+  session.pending = 'initial coach prompt';
+  assert.deepEqual(session.request('move comment', { ifIdle: true }), { sent: false, reason: 'starting' });
+  assert.deepEqual(session.chatMessages, []);
+  assert.deepEqual(session.request('follow-up request'), { sent: true, queued: true });
+  assert.equal(session.pending, 'initial coach prompt After that: follow-up request');
+  assert.deepEqual(session.chatMessages.map(m => m.text), ['follow-up request']);
+});
+
+test('the chat view: the coach learns of it with the next message, and that it is off from its own coach_reply', () => {
+  const session = new terminal.CoachSession({ userId: USER, port: {}, mcpScript: MCP_SCRIPT });
+  session.state = 'running';
+  session.proc = {};
+  const typed = [];
+  session.type = line => typed.push(line) > 0;
+  try {
+    session.request('in the terminal');
+    assert.equal(session.awaiting, false, 'the terminal needs no reply through the tool');
+    session.setChatMode(true);
+    session.request('first');
+    session.request('second');
+    assert.equal(typed[0], 'in the terminal');
+    assert.match(typed[1], /^\[App\] I switched to the chat view: .* My message: first$/);
+    assert.equal(typed[2], 'second', 'told once');
+    assert.equal(session.chatMessages.at(-2).text, 'first', 'the student sees only their own words');
+    assert.match(session.chatReply('**Yes**'), /^Shown to the student/);
+    session.setChatMode(false);
+    assert.match(session.chatReply('**No**'), /reads the terminal now/);
+    session.setChatMode(true);
+    session.request('third');
+    assert.match(typed[3], /switched to the chat view/, 'told again after it was told otherwise');
+  } finally {
+    session.kill();
+  }
+});
+
+test('the chat view and the voice: speak says nothing there, and switching the voice takes no turn until the terminal is back', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const session = new terminal.CoachSession({ userId: USER, port: {}, mcpScript: MCP_SCRIPT });
+  session.state = 'running';
+  session.proc = {};
+  const typed = [];
+  session.type = line => typed.push(line) > 0;
+  try {
+    session.setChatMode(true);
+    session.setVoice(true);
+    t.mock.timers.tick(2000);
+    assert.deepEqual(typed, []);
+    session.setChatMode(false);
+    t.mock.timers.tick(2000);
+    assert.equal(typed.length, 1);
+    assert.match(typed[0], /I switched your voice on/);
+  } finally {
+    session.kill();
+  }
+});
+
+test('the chat view points to the terminal when no reply came and it stands still; a reply takes that back', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const session = new terminal.CoachSession({ userId: USER, port: {}, mcpScript: MCP_SCRIPT });
+  session.state = 'running';
+  session.proc = {};
+  session.type = () => true;
+  session.setChatMode(true);
+  session.request('question');
+  t.mock.timers.tick(9000);
+  session.watchQuiet(); // (output: the coach is at work)
+  t.mock.timers.tick(9000);
+  assert.equal(session.status().chatWaiting, false);
+  t.mock.timers.tick(1500);
+  assert.equal(session.status().chatWaiting, true);
+  session.chatReply('here it is');
+  assert.equal(session.status().chatWaiting, false);
+  t.mock.timers.tick(60_000);
+  assert.equal(session.status().chatWaiting, false, 'nothing is waited for after the reply');
+});
+
+test('idle-only chat requests are rejected while normal app requests preserve CLI input behavior', () => {
+  const session = new terminal.CoachSession({ userId: USER, port: {}, mcpScript: MCP_SCRIPT });
+  session.state = 'running';
+  session.proc = {};
+  let typed = 0;
+  session.type = () => { typed++; return true; };
+  assert.deepEqual(session.request('first question'), { sent: true });
+  session.busy = true;
+  assert.deepEqual(session.request('automatic move comment', { ifIdle: true }), { sent: false, reason: 'busy' });
+  assert.deepEqual(session.request('[App] set the current board'), { sent: true });
+  assert.equal(typed, 2);
+  assert.deepEqual(session.chatMessages.filter(m => m.role === 'user').map(m => m.text), ['first question', '(App) set the current board']);
+});
+
+test('a request is not logged as sent if startup returns without a running process', () => {
+  const session = new terminal.CoachSession({ userId: USER, port: {}, mcpScript: MCP_SCRIPT });
+  session.start = () => { session.state = 'running'; session.proc = null; };
+  assert.deepEqual(session.request('question'), { sent: false, started: true });
+  assert.deepEqual(session.chatMessages, []);
+});
+
+test('startTraining transcript says the startup prompt was sent, not that a response already began', async () => {
+  const session = new terminal.CoachSession({ userId: USER, port: {}, mcpScript: MCP_SCRIPT });
+  session.state = 'running';
+  session.proc = {};
+  session.firstPrompt = 'hello coach';
+  session.type = () => true;
+  const result = await session.startTraining();
+  assert.deepEqual(result, { sent: true });
+  assert.equal(session.chatMessages.at(-1)?.text, 'Sent the startup prompt to the coach.');
+  session.kill();
+});
+
 test('the MCP bridge checks the Host header (DNS rebinding) and answers nothing else', async () => {
   assert.equal((await http('/', { host: `evil.example:${PORT}` })).status, 403);
   assert.equal((await http('/', { host: `127.0.0.1.evil.example:${PORT}` })).status, 403);
@@ -148,7 +260,7 @@ test('a page connects: welcome, the coach starts with the fake program, tools li
   assert.equal(welcome.settings.provider, 'claude-code');
   assert.equal(welcome.home, home);
   await waitMsg(ws, m => m.t === 'status' && m.state === 'running');
-  await waitTerm(ws, /tools: 37/);
+  await waitTerm(ws, /tools: 38/);
   const mcpJson = JSON.parse(readFileSync(join(home, 'coach-workspace', USER, 'claude-code', 'mcp.json'), 'utf8'));
   const server = mcpJson.mcpServers.plymentor;
   token = server.env.PLYMENTOR_TOKEN;
@@ -173,7 +285,10 @@ test('the coach’s tool calls go to the page; the notes stay with the host', as
   // the bridge itself, with the secret
   const auth = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
   const list = JSON.parse((await http('/agent/tools', { headers: auth })).body);
-  assert.equal(list.tools.length, 37);
+  assert.equal(list.tools.length, 38);
+  const replyRes = JSON.parse((await http('/agent/tools/coach_reply', { method: 'POST', headers: auth, body: JSON.stringify({ arguments: { markdown: '**Test** reply' } }) })).body);
+  assert.equal(replyRes.isError, false);
+  await waitMsg(ws, m => m.t === 'chat' && m.message?.role === 'assistant' && m.message?.text === '**Test** reply');
   const bad = JSON.parse((await http('/agent/tools/analyze_position', { method: 'POST', headers: auth, body: JSON.stringify({ arguments: { fen: 1 } }) })).body);
   assert.equal(bad.isError, true, 'invalid input never reaches the page');
   const unknown = JSON.parse((await http('/agent/tools/rm_rf', { method: 'POST', headers: auth, body: '{}' })).body);
