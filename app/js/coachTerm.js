@@ -196,6 +196,7 @@ async function connect() {
     appVersion: APP_VERSION,
     user: { id: state.user?.id },
     profile: s.profile || {},
+    accounts: s.accounts || {},
     language: s.language || 'English',
     voice: { enabled: !!s.voice?.enabled },
     cols: term.cols,
@@ -520,7 +521,7 @@ export function installCoachCli(provider, onLog) {
 
 /** Tells the coach host about changes the coach should know (the profile and language are in its instructions). */
 export function coachProfileChanged(settings) {
-  send({ t: 'profile', profile: settings.profile || {}, language: settings.language || 'English' });
+  send({ t: 'profile', profile: settings.profile || {}, accounts: settings.accounts || {}, language: settings.language || 'English' });
 }
 
 export function coachVoiceChanged(on) {

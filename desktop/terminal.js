@@ -130,6 +130,7 @@ export class CoachSession {
     this.voiceTold = false; // whether this session's coach believes its voice is on
     this.voiceTimer = null;
     this.profile = {};
+    this.accounts = {};
     this.language = 'English';
     this.token = null; // the MCP bridge's secret for the running session
     this.modelServer = null; // the model server Claude Code talks to (ANTHROPIC_BASE_URL), when it is not Anthropic's
@@ -245,7 +246,7 @@ export class CoachSession {
         mcpScript: this.mcpScript,
         model: settings.models[provider],
         server: settings.server,
-        instructions: buildCliInstructions({ language: this.language, profile: this.profile, voiceOn: this.voiceOn }),
+        instructions: buildCliInstructions({ language: this.language, profile: this.profile, accounts: this.accounts, voiceOn: this.voiceOn }),
       });
     } catch (e) {
       return this.setState('error', `Could not prepare ${PROVIDERS[provider].label}: ${e.message}`);

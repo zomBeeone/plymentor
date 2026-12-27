@@ -32,11 +32,12 @@ globalThis.SpeechSynthesisUtterance = class {
 };
 globalThis.location = { hash: '#/books/1a2b3c' };
 
-const { setState } = await import('../../app/js/store.js');
+const { setState, state } = await import('../../app/js/store.js');
 const { coachSays, coachTurn, coachShowed, coachReading, marksHere } = await import('../../app/js/coachReading.js');
 const { speechDoc } = await import('../../app/js/coachSpeech.js');
 const { Tree } = await import('../../app/js/tree.js');
 const { sanToUci } = await import('../../app/js/chess.js');
+const { reconcileNaturalVoice, voiceEngine } = await import('../../app/js/voice.js');
 
 const texts = () => said.map(u => u.text);
 const flush = () => new Promise(r => setTimeout(r, 0));
@@ -454,4 +455,91 @@ test('what the coach draws comes on the board as its part of the sentence is rea
   assert.equal(marksHere(m, q.tree, q.node.fen), null, 'the voice off');
   setState({ settings: { language: 'English', voice: { enabled: true, engine: 'browser', rate: 1 } } });
   coachReading.markMin = 2000;
+});
+
+test('reconcileNaturalVoice restores naturalDownloaded when fp32 or q8 ONNX model is in transformers-cache', async () => {
+  const FP32 = 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model.onnx';
+  const Q8 = 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model_quantized.onnx';
+  const makeCacheStorage = urls => ({
+    async open(name) {
+      assert.equal(name, 'transformers-cache');
+      return {
+        async match(url) {
+          return urls.includes(url) ? { ok: true } : undefined;
+        },
+      };
+    },
+  });
+
+  for (const modelUrl of [FP32, Q8]) {
+    setState({ settings: { language: 'English', voice: { enabled: false, engine: 'natural', naturalDownloaded: false } } });
+    const posted = [];
+    const postImpl = async (path, body) => {
+      posted.push([path, body]);
+      return { ...state.settings, voice: { ...state.settings.voice, ...body.voice } };
+    };
+    const restored = await reconcileNaturalVoice({ cacheStorage: makeCacheStorage([modelUrl]), postImpl });
+    assert.equal(restored, true);
+    assert.deepEqual(posted, [['/api/settings', { voice: { naturalDownloaded: true } }]]);
+    assert.equal(state.settings.voice.naturalDownloaded, true);
+    assert.equal(voiceEngine(), 'natural');
+  }
+});
+
+test('reconcileNaturalVoice ignores tokenizer/config-only cache and fails closed on Cache API errors', async () => {
+  const TOKENIZER = 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/tokenizer.json';
+  const CONFIG = 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/config.json';
+
+  const cases = [
+    {
+      name: 'tokenizer and config only',
+      cacheStorage: {
+        async open() {
+          return {
+            async match(url) {
+              return [TOKENIZER, CONFIG].includes(url) ? { ok: true } : undefined;
+            },
+          };
+        },
+      },
+    },
+    {
+      name: 'caches.open rejects',
+      cacheStorage: {
+        async open() {
+          throw new Error('CacheStorage unavailable');
+        },
+      },
+    },
+    {
+      name: 'cache.match rejects',
+      cacheStorage: {
+        async open() {
+          return {
+            async match() {
+              throw new Error('Cache match failed');
+            },
+          };
+        },
+      },
+    },
+    {
+      name: 'caches missing',
+      cacheStorage: null,
+    },
+  ];
+
+  for (const c of cases) {
+    setState({ settings: { language: 'English', voice: { enabled: false, engine: 'natural', naturalDownloaded: false } } });
+    let called = false;
+    const postImpl = async () => {
+      called = true;
+      return state.settings;
+    };
+    const restored = await reconcileNaturalVoice({ cacheStorage: c.cacheStorage, postImpl });
+    assert.equal(restored, false, c.name);
+    assert.equal(called, false, `${c.name}: must not change settings`);
+    assert.equal(state.settings.voice.naturalDownloaded, false, c.name);
+    assert.equal(voiceEngine(), 'browser', c.name);
+  }
 });

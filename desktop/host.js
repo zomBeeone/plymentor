@@ -338,6 +338,7 @@ export class CoachHost {
         ws.ccVisible = m.visible !== false;
         ws.ccActive = Date.now();
         if (m.profile && typeof m.profile === 'object') session.profile = m.profile;
+        if (m.accounts && typeof m.accounts === 'object') session.accounts = m.accounts;
         if (typeof m.language === 'string') session.language = m.language.slice(0, 40);
         if (session.state !== 'running') session.voiceOn = !!m.voice?.enabled;
         else if (!!m.voice?.enabled !== session.voiceOn) session.setVoice(!!m.voice?.enabled);
@@ -358,6 +359,7 @@ export class CoachHost {
           return;
         case 'profile':
           if (m.profile && typeof m.profile === 'object') session.profile = m.profile;
+          if (m.accounts && typeof m.accounts === 'object') session.accounts = m.accounts;
           if (typeof m.language === 'string') session.language = m.language.slice(0, 40);
           return;
         case 'voice':

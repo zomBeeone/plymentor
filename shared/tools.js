@@ -211,6 +211,19 @@ export const TOOL_DEFS = [
     },
   },
   {
+    name: 'get_account_profile',
+    readOnly: true,
+    description:
+      "Read the student's connected public chess accounts (Lichess and/or Chess.com) saved in Settings: normalized usernames, current/best ratings by time control, Lichess rating history summary (or note when Chess.com lacks a historical endpoint), and when the data was last refreshed. Read-only; use search_games, get_game, set_board, or start_training_game for games and training.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        provider: { type: 'string', enum: ['lichess', 'chesscom', 'all'], description: 'Which connected account to inspect (default "all").' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'analyze_games',
     description:
       "Runs Stockfish over the student's imported games — the same batch analysis as the Games screen: an evaluation of every position, the judgement of every move and each side's accuracy, which get_game, find_mistakes, get_player_stats and reports use. Without game_ids it takes the student's newest games that are not analysed yet. Waits up to wait_seconds for the result (the student sees the progress in the app) and then lists the analysed games; a bigger batch keeps running after that — check it with get_analysis_status. One analysis runs at a time; it takes a few seconds per game and keeps the computer's processor busy, so tell the student before analysing more than about 20 games.",
