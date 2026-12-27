@@ -3,9 +3,11 @@
 // runs inside the backend worker, where OPFS file handles can be used synchronously, so the API stays synchronous
 // (run / get / all / tx), as it was with node:sqlite. In Node (unit tests) the same SQLite build runs in memory.
 import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
+import { initialPos, keyOf, moveFromUci } from './chess/core.js';
 
 // 2: a repertoire move's note belongs to its group (see migrateGroupNotes)
-const SCHEMA_VERSION = 2;
+// 3: so do its drill schedule and how far a line is learned (see migrateGroupProgress)
+const SCHEMA_VERSION = 3;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS collections (
@@ -101,8 +103,8 @@ CREATE TABLE IF NOT EXISTS repertoire (
 CREATE INDEX IF NOT EXISTS repertoire_key ON repertoire(color, key);
 
 -- the student's groups of repertoire lines ("French", "Against the Sicilian"…); a move can be in several groups (1. e4
--- begins both the French and the Caro-Kann), and the lines in none are the repertoire's other lines. A move's note
--- belongs to the group it is in (comment here: each group its own); repertoire.comment is its note outside the groups.
+-- begins both the French and the Caro-Kann), and the lines in none are the repertoire's other lines. Each group is its
+-- own: a move's note and its drill schedule there are here; those in repertoire are for the lines in no group.
 CREATE TABLE IF NOT EXISTS repertoire_groups (
   id INTEGER PRIMARY KEY,
   color TEXT NOT NULL,
@@ -114,19 +116,26 @@ CREATE TABLE IF NOT EXISTS repertoire_group_moves (
   group_id INTEGER NOT NULL REFERENCES repertoire_groups(id) ON DELETE CASCADE,
   move_id INTEGER NOT NULL REFERENCES repertoire(id) ON DELETE CASCADE,
   comment TEXT,
+  due INTEGER,
+  interval REAL NOT NULL DEFAULT 0,
+  ease REAL NOT NULL DEFAULT 2.5,
+  reps INTEGER NOT NULL DEFAULT 0,
+  lapses INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (group_id, move_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS repertoire_group_moves_move ON repertoire_group_moves(move_id);
 
 -- how far the student has learned a repertoire's lines (Openings → Learn): a line is its moves from the initial position
--- (uci, a space between them); gone through once and drilled right twice, it is learned
+-- (uci, a space between them), in a group (0: in the lines in no group); gone through once and drilled right twice, it
+-- is learned there
 CREATE TABLE IF NOT EXISTS repertoire_lines (
   color TEXT NOT NULL,
+  group_id INTEGER NOT NULL DEFAULT 0,
   line TEXT NOT NULL,
   shown INTEGER NOT NULL DEFAULT 0,
   drilled INTEGER NOT NULL DEFAULT 0,
   learned_at INTEGER,
-  PRIMARY KEY (color, line)
+  PRIMARY KEY (color, group_id, line)
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS exercises (
@@ -187,6 +196,7 @@ export async function openDatabase({ userId, memory = false, wasmUrl } = {}) {
   db.exec(SCHEMA);
   const version = get('PRAGMA user_version')?.user_version || 0;
   if (version < 2) migrateGroupNotes();
+  if (version < 3) migrateGroupProgress();
   if (version < SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   // Jobs interrupted by closing the page can never finish.
   run(`UPDATE jobs SET status = 'interrupted', finished_at = ? WHERE status IN ('queued', 'running')`, now());
@@ -206,6 +216,51 @@ export function migrateGroupNotes() {
     if (!all('PRAGMA table_info(repertoire_group_moves)').some(c => c.name === 'comment')) db.exec('ALTER TABLE repertoire_group_moves ADD COLUMN comment TEXT');
     // (run again, it changes nothing)
     db.exec(`UPDATE repertoire_group_moves SET comment = (SELECT r.comment FROM repertoire r WHERE r.id = repertoire_group_moves.move_id) WHERE comment IS NULL OR comment = ''`);
+  });
+}
+
+/** A line's moves (uci, a space between them) as "position key uci", or null when they cannot be played. */
+export function lineSteps(line) {
+  const pos = initialPos();
+  const steps = [];
+  for (const uci of String(line).split(' ')) {
+    const move = moveFromUci(pos, uci);
+    if (!move) return null;
+    steps.push(`${keyOf(pos)} ${uci}`);
+    pos.play(move);
+  }
+  return steps;
+}
+
+/**
+ * Version 3 (2026-12-27, the owner: "all groups should be separate in every way"): a move's drill schedule and how far
+ * a line is learned belong to the group too. Before, two groups with the same moves shared them. At the update every
+ * group with the move, or with the whole line, takes what there was — nothing learned is lost in any —; from then on
+ * each is its own. (One transaction, and each half only on a table without the new columns: run again, it changes
+ * nothing.)
+ */
+export function migrateGroupProgress() {
+  const has = (table, column) => all(`PRAGMA table_info(${table})`).some(c => c.name === column);
+  tx(() => {
+    if (!has('repertoire_group_moves', 'reps')) {
+      for (const c of ['due INTEGER', 'interval REAL NOT NULL DEFAULT 0', 'ease REAL NOT NULL DEFAULT 2.5', 'reps INTEGER NOT NULL DEFAULT 0', 'lapses INTEGER NOT NULL DEFAULT 0'])
+        db.exec(`ALTER TABLE repertoire_group_moves ADD COLUMN ${c}`);
+      db.exec(`UPDATE repertoire_group_moves SET (due, interval, ease, reps, lapses) =
+        (SELECT r.due, r.interval, r.ease, r.reps, r.lapses FROM repertoire r WHERE r.id = repertoire_group_moves.move_id)`);
+    }
+    if (has('repertoire_lines', 'group_id')) return;
+    db.exec(`CREATE TABLE repertoire_lines_new (color TEXT NOT NULL, group_id INTEGER NOT NULL DEFAULT 0, line TEXT NOT NULL, shown INTEGER NOT NULL DEFAULT 0,
+        drilled INTEGER NOT NULL DEFAULT 0, learned_at INTEGER, PRIMARY KEY (color, group_id, line)) WITHOUT ROWID;
+      INSERT INTO repertoire_lines_new (color, group_id, line, shown, drilled, learned_at) SELECT color, 0, line, shown, drilled, learned_at FROM repertoire_lines;
+      DROP TABLE repertoire_lines;
+      ALTER TABLE repertoire_lines_new RENAME TO repertoire_lines;`);
+    const lines = all('SELECT color, line, shown, drilled, learned_at FROM repertoire_lines').map(l => ({ ...l, steps: lineSteps(l.line) }));
+    for (const g of all('SELECT id, color FROM repertoire_groups')) {
+      const moves = new Set(all('SELECT r.key, r.uci FROM repertoire_group_moves m JOIN repertoire r ON r.id = m.move_id WHERE m.group_id = ?', g.id).map(m => `${m.key} ${m.uci}`));
+      for (const l of lines)
+        if (l.color === g.color && l.steps?.every(s => moves.has(s)))
+          run('INSERT OR IGNORE INTO repertoire_lines (color, group_id, line, shown, drilled, learned_at) VALUES (?, ?, ?, ?, ?, ?)', l.color, g.id, l.line, l.shown, l.drilled, l.learned_at);
+    }
   });
 }
 

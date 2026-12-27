@@ -357,18 +357,18 @@ route('GET', '/api/repertoire', ({ query }) => {
   const entries = repertoire(color);
   return { color, entries, stats: repertoireStats(color), groups: repertoireGroups(color, entries), progress: repertoireProgress(color) };
 });
-/** A line gone through in Learn, or drilled right in between: body { color, line (its moves, uci), event: 'shown' | 'drilled' }. */
+/** A line gone through in Learn, or drilled right in between: body { color, line (its moves, uci), event: 'shown' | 'drilled', group (its id; 0: no group) }. */
 route('POST', '/api/repertoire/lines', ({ body }) => {
-  const { color, line, event } = obj(body);
-  return recordLineProgress(color, String(line || ''), event);
+  const { color, line, event, group } = obj(body);
+  return recordLineProgress(color, String(line || ''), event, group);
 });
 /**
- * Lines to learn again from the start (a group's ↺): body { color, lines (their ids: moves, uci), moves (the
- * repertoire's ids whose drill schedule starts again) } — learn.js resetOf chooses them.
+ * Lines to learn again from the start (a group's ↺): body { color, group (its id; 0: no group), lines (their ids: moves,
+ * uci), moves (the repertoire's ids whose drill schedule starts again there) } — learn.js resetOf chooses them.
  */
 route('POST', '/api/repertoire/lines/reset', ({ body }) => {
-  const { color, lines, moves } = obj(body);
-  return resetLineProgress(color, lines, moves ?? []);
+  const { color, lines, moves, group } = obj(body);
+  return resetLineProgress(color, lines, moves ?? [], group);
 });
 route('POST', '/api/repertoire/add', ({ body }) => {
   const { color, moves, fen, uci, comment, group } = obj(body);
@@ -380,10 +380,10 @@ route('POST', '/api/repertoire/add', ({ body }) => {
   addMoveToRepertoire(color, fen, uci, comment ? String(comment).slice(0, 500) : null);
   return { ok: true };
 });
+/** Deletes a move, with what follows it, from one group (its id), or from the lines in no group (0): no other group's. */
 route('POST', '/api/repertoire/remove', ({ body }) => {
-  const { color, key, uci } = obj(body);
-  removeFromRepertoire(color === 'black' ? 'black' : 'white', String(key || ''), String(uci || ''));
-  return { ok: true };
+  const { color, key, uci, group } = obj(body);
+  return removeFromRepertoire(color === 'black' ? 'black' : 'white', String(key || ''), String(uci || ''), group);
 });
 /** body: { color, pgn, group (a group's id) or groupName (a group by its name, made when there is none) }. */
 route('POST', '/api/repertoire/import', ({ body }) => {
@@ -409,8 +409,8 @@ route('POST', '/api/repertoire/groups/:id/remove', ({ params, body }) => {
   return removeFromRepertoireGroup(params.id, String(key || ''), String(uci || ''));
 });
 route('POST', '/api/repertoire/review', ({ body }) => {
-  const { id, grade } = obj(body);
-  return reviewRepertoireMove(id, Math.max(0, Math.min(3, Number(grade) || 0)));
+  const { id, grade, group } = obj(body);
+  return reviewRepertoireMove(id, Math.max(0, Math.min(3, Number(grade) || 0)), group);
 });
 
 route('GET', '/api/exercises', ({ query }) => {

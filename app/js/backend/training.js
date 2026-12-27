@@ -1,7 +1,7 @@
 // Repertoire trees and their groups, spaced repetition, and exercises generated from the student's mistakes.
 import { parsePgn, parseComment, startingPosition } from 'chessops/pgn';
 import { parseSan, makeSan } from 'chessops/san';
-import { run, get, all, tx, now, json } from './db.js';
+import { run, get, all, tx, now, json, lineSteps } from './db.js';
 import { initialPos, fenOf, keyOf, playLine, formatLine, moveFromUci, uciOf, posFromFen, INITIAL_FEN } from './chess/core.js';
 import { evaluate, evaluateMove } from './engine/pool.js';
 import { winningChances } from './chess/evalmath.js';
@@ -88,10 +88,14 @@ function pruneUnreachable(color) {
   for (const e of entries) if (!reachable.has(e.id)) run('DELETE FROM repertoire WHERE id = ?', e.id);
 }
 
-// A move's note belongs to the group it is in: each group has its own (repertoire_group_moves.comment), and
-// repertoire.comment is the move's note outside the groups, for the lines in no group. A move that goes into its first
-// group brings its note into it (and keeps it outside, for the lines in no group it may lead to); one that leaves its
-// last group (taken out, its group deleted keeping its lines) takes the group's note back when it has none of its own.
+// Each group is its own: a move's note and drill schedule there (repertoire_group_moves), how far its lines are learned
+// (repertoire_lines.group_id), and what is deleted from it. The lines in no group have theirs (repertoire's own columns,
+// group_id 0). A move that goes from no group into its first group brings its note, its schedule and its lines' progress
+// into it (and keeps the note outside, for the lines in no group it may lead to); another group's it never gets. One that
+// leaves its last group for no group (taken out, its group deleted keeping its lines) takes the group's back: the
+// schedule, the progress, and the note when it has none of its own.
+
+const SCHEDULE = ['due', 'interval', 'ease', 'reps', 'lapses'];
 
 /** Sets the note of a move in a group (`groupId`), or outside the groups (null), when it has none there. */
 function noteWhereNone(moveId, groupId, note) {
@@ -102,19 +106,49 @@ function noteWhereNone(moveId, groupId, note) {
 
 const inAnyGroup = moveId => !!get('SELECT 1 AS one FROM repertoire_group_moves WHERE move_id = ? LIMIT 1', moveId);
 
-/** Moves into a group; a move in no group until now brings its note into it (another group's notes stay its own). */
-function joinGroup(groupId, moveIds) {
-  for (const id of moveIds) {
-    const first = !inAnyGroup(id);
-    if (!run('INSERT OR IGNORE INTO repertoire_group_moves (group_id, move_id) VALUES (?, ?)', groupId, id).changes || !first) continue;
-    const note = get('SELECT comment FROM repertoire WHERE id = ?', id)?.comment;
-    if (note) run('UPDATE repertoire_group_moves SET comment = ? WHERE group_id = ? AND move_id = ?', note, groupId, id);
+/**
+ * How far the lines of a place (a group's id, 0: no group) are learned, carried to another: the lines that are whole
+ * there (`moves`: its moves) and go through one of the moves that changed place (`ids`). What the other has stays,
+ * unless `replace`.
+ */
+function carryProgress(color, from, to, moves, ids, { replace = false } = {}) {
+  if (!ids.size) return;
+  const there = new Map(moves.map(e => [`${e.key} ${e.uci}`, e.id]));
+  for (const l of all('SELECT * FROM repertoire_lines WHERE color = ? AND group_id = ?', color, from)) {
+    const steps = lineSteps(l.line)?.map(s => there.get(s));
+    if (!steps?.every(Boolean) || !steps.some(id => ids.has(id))) continue;
+    run(`INSERT OR ${replace ? 'REPLACE' : 'IGNORE'} INTO repertoire_lines (color, group_id, line, shown, drilled, learned_at) VALUES (?, ?, ?, ?, ?, ?)`, color, to, l.line, l.shown, l.drilled, l.learned_at);
   }
 }
 
-/** Moves that left a group (`links`: their { move_id, comment } there): one now in no group keeps the group's note. */
-function leftGroup(links) {
-  for (const { move_id: id, comment } of links) if (comment && !inAnyGroup(id)) noteWhereNone(id, null, comment);
+/** Moves into a group; one in no group until now brings what it has there (see above), any other begins anew in it. */
+function joinGroup(groupId, moveIds) {
+  const { color } = repertoireGroup(groupId);
+  const loose = new Set();
+  for (const id of moveIds) {
+    const first = !inAnyGroup(id);
+    if (!run('INSERT OR IGNORE INTO repertoire_group_moves (group_id, move_id, due) VALUES (?, ?, ?)', groupId, id, now()).changes || !first) continue;
+    loose.add(id);
+    run(
+      `UPDATE repertoire_group_moves SET (comment, ${SCHEDULE.join(', ')}) = (SELECT comment, ${SCHEDULE.join(', ')} FROM repertoire WHERE id = ?) WHERE group_id = ? AND move_id = ?`,
+      id,
+      groupId,
+      id,
+    );
+  }
+  carryProgress(color, 0, groupId, repertoire(color).filter(e => e.groups.includes(groupId)), loose);
+}
+
+/** The moves (`links`: their rows of repertoire_group_moves) left group `g`: those now in no group take what they had in it. */
+function leftGroup(g, links) {
+  const loose = new Set();
+  for (const l of links) {
+    if (inAnyGroup(l.move_id)) continue;
+    loose.add(l.move_id);
+    noteWhereNone(l.move_id, null, l.comment);
+    run(`UPDATE repertoire SET ${SCHEDULE.map(c => `${c} = ?`).join(', ')} WHERE id = ?`, ...SCHEDULE.map(c => l[c]), l.move_id);
+  }
+  carryProgress(g.color, g.id, 0, otherRepertoireMoves(repertoire(g.color)), loose, { replace: true });
 }
 
 /** A PGN move's notes: the comments before and after it, without their [%…] commands (clocks, arrows). */
@@ -182,27 +216,51 @@ export function addMoveToRepertoire(color, fen, uci, comment) {
 
 /**
  * A repertoire's moves, each with `groups` (the ids of the groups it is in), `notes` ({ group id: its note in that
- * group }) and `comment` (its note outside the groups, for the lines in no group).
+ * group }) and `schedules` ({ group id: its drill schedule there }); `comment`, `due`, `reps` … are its note and its
+ * schedule outside the groups, for the lines in no group.
  */
 export function repertoire(color) {
-  const notes = new Map();
-  for (const n of all(`SELECT m.move_id, m.group_id, m.comment FROM repertoire_group_moves m JOIN repertoire r ON r.id = m.move_id WHERE r.color = ? AND m.comment <> ''`, color)) {
-    if (!notes.has(n.move_id)) notes.set(n.move_id, {});
-    notes.get(n.move_id)[n.group_id] = n.comment;
+  const links = new Map();
+  for (const l of all('SELECT m.* FROM repertoire_group_moves m JOIN repertoire r ON r.id = m.move_id WHERE r.color = ? ORDER BY m.group_id', color)) {
+    if (!links.has(l.move_id)) links.set(l.move_id, { groups: [], notes: {}, schedules: {} });
+    const e = links.get(l.move_id);
+    e.groups.push(l.group_id);
+    if (l.comment) e.notes[l.group_id] = l.comment;
+    e.schedules[l.group_id] = Object.fromEntries(SCHEDULE.map(c => [c, l[c]]));
   }
-  return all('SELECT r.*, (SELECT group_concat(m.group_id) FROM repertoire_group_moves m WHERE m.move_id = r.id) AS group_ids FROM repertoire r WHERE r.color = ? ORDER BY r.id', color).map(
-    ({ group_ids, ...e }) => ({ ...e, groups: group_ids ? String(group_ids).split(',').map(Number) : [], notes: notes.get(e.id) || {} }),
-  );
+  return all('SELECT * FROM repertoire WHERE color = ? ORDER BY id', color).map(e => ({ ...e, ...(links.get(e.id) || { groups: [], notes: {}, schedules: {} }) }));
 }
 
-/** The moves of a group with their notes there as `comment` (a repertoire's lines as the group has them). */
-export const groupMoves = (entries, groupId) => entries.filter(e => e.groups.includes(groupId)).map(e => ({ ...e, comment: e.notes[groupId] || null }));
+/** The moves of a group with their notes and schedules there as their own (a repertoire's lines as the group has them). */
+export const groupMoves = (entries, groupId) => entries.filter(e => e.groups.includes(groupId)).map(e => ({ ...e, ...e.schedules[groupId], comment: e.notes[groupId] || null }));
 
-/** Removes a move and every repertoire position that is no longer reachable from the start. */
-export function removeFromRepertoire(color, key, uci) {
-  tx(() => {
-    run('DELETE FROM repertoire WHERE color = ? AND key = ? AND uci = ?', color, key, uci);
-    pruneUnreachable(color);
+/** Of `moves` (a group's, or those of the lines in no group), the ones no line has any more without the move `target`: it, and what only it led to. */
+function cutAt(moves, target) {
+  const before = movesLeadingTo(moves, () => true);
+  const after = movesLeadingTo(moves.filter(e => e !== target), () => true);
+  return moves.filter(e => e === target || (before.has(e.id) && !after.has(e.id)));
+}
+
+/**
+ * Deletes a move, with what follows it, from one place only: a group (its id), or the lines in no group (0). The other
+ * groups keep it, and so do the lines in no group that go through it. Returns { removed } (moves gone from there).
+ */
+export function removeFromRepertoire(color, key, uci, group = 0) {
+  checkColor(color);
+  const g = groupOf(color, group);
+  return tx(() => {
+    const entries = repertoire(color);
+    const moves = g ? entries.filter(e => e.groups.includes(g.id)) : otherRepertoireMoves(entries);
+    const target = moves.find(e => e.key === key && e.uci === uci);
+    if (!target) throw badRequest(g ? `That move is not in the group “${g.name}”.` : 'That move is not in your lines in no group.');
+    const gone = cutAt(moves, target);
+    // (a move also in a group, or that lines in no group need, stays in the repertoire for them)
+    const needed = g ? movesLeadingTo(entries, e => !e.groups.length) : new Set();
+    for (const e of gone) {
+      if (g) run('DELETE FROM repertoire_group_moves WHERE group_id = ? AND move_id = ?', g.id, e.id);
+      if (e.groups.length === (g ? 1 : 0) && !needed.has(e.id)) run('DELETE FROM repertoire WHERE id = ?', e.id);
+    }
+    return { removed: gone.length };
   });
 }
 
@@ -294,6 +352,14 @@ function cleanGroupName(name) {
   return n;
 }
 
+/** The group a request names for the repertoire of `color` (its id), or null for none (0). */
+function groupOf(color, id) {
+  if (!Number(id)) return null;
+  const g = repertoireGroup(id);
+  if (g?.color !== color) throw badRequest('There is no such group.');
+  return g;
+}
+
 export function repertoireGroup(id) {
   return get('SELECT id, color, name FROM repertoire_groups WHERE id = ?', Number(id)) || null;
 }
@@ -309,7 +375,7 @@ export function repertoireGroups(color, entries = repertoire(color)) {
   return all('SELECT id, name FROM repertoire_groups WHERE color = ? ORDER BY name COLLATE NOCASE, id', color).map(g => {
     const moves = entries.filter(e => e.groups.includes(g.id));
     const mine = moves.filter(e => e.fen.split(' ')[1] === color[0]);
-    return { id: g.id, name: g.name, moves: moves.length, studentMoves: mine.length, due: mine.filter(e => (e.due || 0) <= t).length };
+    return { id: g.id, name: g.name, moves: moves.length, studentMoves: mine.length, due: mine.filter(e => (e.schedules[g.id].due || 0) <= t).length };
   });
 }
 
@@ -339,8 +405,8 @@ export function renameRepertoireGroup(id, name) {
 
 /**
  * Deletes a group. keepLines: its lines stay in the repertoire (in their other groups, or in none — with the group's
- * notes); otherwise the moves only this group had go too — except those that lead to lines that stay (a deleted
- * French's 1. e4 stays when Sicilian lines in no group begin with it). Returns { removed } (moves).
+ * notes and progress); otherwise the moves only this group had go too — except those the lines in no group need (a
+ * deleted French's 1. e4 stays when Sicilian lines in no group begin with it). Returns { removed } (moves).
  */
 export function deleteRepertoireGroup(id, { keepLines = false } = {}) {
   const g = repertoireGroup(id);
@@ -348,11 +414,12 @@ export function deleteRepertoireGroup(id, { keepLines = false } = {}) {
   return tx(() => {
     const before = repertoire(g.color);
     const only = new Set(before.filter(e => e.groups.length === 1 && e.groups[0] === g.id).map(e => e.id));
-    const links = all('SELECT move_id, comment FROM repertoire_group_moves WHERE group_id = ?', g.id);
+    const links = all('SELECT * FROM repertoire_group_moves WHERE group_id = ?', g.id);
     run('DELETE FROM repertoire_groups WHERE id = ?', g.id); // (its moves leave it with it)
-    if (keepLines) leftGroup(links);
+    if (keepLines) leftGroup(g, links);
+    run('DELETE FROM repertoire_lines WHERE group_id = ?', g.id); // (a new group may get its number)
     if (keepLines || !only.size) return { removed: 0 };
-    const stay = movesLeadingTo(before, e => !only.has(e.id));
+    const stay = movesLeadingTo(before, e => !e.groups.length);
     for (const e of before) if (only.has(e.id) && !stay.has(e.id)) run('DELETE FROM repertoire WHERE id = ?', e.id);
     pruneUnreachable(g.color);
     return { removed: before.length - repertoire(g.color).length };
@@ -360,8 +427,9 @@ export function deleteRepertoireGroup(id, { keepLines = false } = {}) {
 }
 
 /**
- * Puts a line into a group: its moves from the initial position and the repertoire's moves after its last one ("this
- * line" is what the student plays from there on, too). The moves must be in the repertoire already.
+ * Puts a line into a group: its moves from the initial position, and the moves after its last one that are in no group
+ * yet ("this line" is what the student plays from there on, too) — never another group's. The moves must be in the
+ * repertoire already.
  */
 function putInGroup(groupId, color, ucis) {
   const entries = repertoire(color);
@@ -381,7 +449,7 @@ function putInGroup(groupId, color, ucis) {
     if (seen.has(k)) return;
     seen.add(k);
     for (const e of at.get(k) || []) {
-      const move = moveFromUci(p, e.uci);
+      const move = e.groups.length && !e.groups.includes(groupId) ? null : moveFromUci(p, e.uci);
       if (!move) continue;
       ids.add(e.id);
       const next = p.clone();
@@ -419,23 +487,28 @@ export function removeFromRepertoireGroup(id, key, uci) {
     );
     const left = inGroup.filter(e => !keep.has(e.id));
     for (const e of left) run('DELETE FROM repertoire_group_moves WHERE group_id = ? AND move_id = ?', g.id, e.id);
-    leftGroup(left.map(e => ({ move_id: e.id, comment: e.notes[g.id] })));
+    leftGroup(g, left.map(e => ({ move_id: e.id, comment: e.notes[g.id], ...e.schedules[g.id] })));
     return { taken: left.length };
   });
 }
 
-export function reviewRepertoireMove(id, grade) {
-  const e = get('SELECT * FROM repertoire WHERE id = ?', Number(id));
+/** A move drilled in a group (its id), or in the lines in no group (0): its schedule there. */
+export function reviewRepertoireMove(id, grade, group = 0) {
+  const g = Number(group) || 0;
+  const e = g ? get('SELECT * FROM repertoire_group_moves WHERE group_id = ? AND move_id = ?', g, Number(id)) : get('SELECT * FROM repertoire WHERE id = ?', Number(id));
   if (!e) throw new Error('Unknown repertoire move');
   const s = schedule(e, grade);
-  run('UPDATE repertoire SET interval = ?, ease = ?, reps = ?, lapses = ?, due = ? WHERE id = ?', s.interval, s.ease, s.reps, s.lapses, s.due, e.id);
+  const values = SCHEDULE.map(c => s[c]);
+  const set = SCHEDULE.map(c => `${c} = ?`).join(', ');
+  if (g) run(`UPDATE repertoire_group_moves SET ${set} WHERE group_id = ? AND move_id = ?`, ...values, g, e.move_id);
+  else run(`UPDATE repertoire SET ${set} WHERE id = ?`, ...values, e.id);
   return s;
 }
 
 export function repertoireStats(color) {
   const rows = repertoire(color);
   const mine = rows.filter(r => r.fen.split(' ')[1] === color[0]);
-  return { moves: rows.length, studentMoves: mine.length, due: mine.filter(r => (r.due || 0) <= now()).length };
+  return { moves: rows.length, studentMoves: mine.length, due: mine.filter(r => (r.groups.length ? Object.values(r.schedules) : [r]).some(s => (s.due || 0) <= now())).length };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -445,50 +518,55 @@ const DRILLS_TO_LEARN = 2;
 const LINE = /^[a-h][1-8][a-h][1-8][qrbn]?(?: [a-h][1-8][a-h][1-8][qrbn]?)*$/;
 const validLine = line => typeof line === 'string' && line.length <= 4000 && LINE.test(line);
 
-/** { line (its moves, uci): { shown, drilled, learned } } of a repertoire. */
+/** { group id (0: no group): { line (its moves, uci): { shown, drilled, learned } } } of a repertoire. */
 export function repertoireProgress(color) {
-  const out = {};
-  for (const r of all('SELECT line, shown, drilled, learned_at FROM repertoire_lines WHERE color = ?', color)) out[r.line] = { shown: r.shown, drilled: r.drilled, learned: r.learned_at !== null };
+  const out = { 0: {} };
+  for (const r of all('SELECT * FROM repertoire_lines WHERE color = ?', color)) (out[r.group_id] ||= {})[r.line] = { shown: r.shown, drilled: r.drilled, learned: r.learned_at !== null };
   return out;
 }
 
 /**
  * A line gone through in Learn (event 'shown') or drilled right in an in-between ('drilled'): once it has been gone
- * through and drilled right twice, it is learned. Returns { shown, drilled, learned, justLearned }.
+ * through and drilled right twice, it is learned — in that group (its id; 0: no group). Returns { shown, drilled,
+ * learned, justLearned }.
  */
-export function recordLineProgress(color, line, event) {
+export function recordLineProgress(color, line, event, group = 0) {
   if (color !== 'white' && color !== 'black') throw badRequest('color must be white or black');
   if (!validLine(line)) throw badRequest('Invalid line');
   if (event !== 'shown' && event !== 'drilled') throw badRequest('Unknown event');
+  const here = [color, groupOf(color, group)?.id || 0, line];
   return tx(() => {
-    run('INSERT OR IGNORE INTO repertoire_lines (color, line) VALUES (?, ?)', color, line);
-    const before = get('SELECT learned_at FROM repertoire_lines WHERE color = ? AND line = ?', color, line);
-    if (before.learned_at === null) run(`UPDATE repertoire_lines SET ${event} = ${event} + 1 WHERE color = ? AND line = ?`, color, line);
-    const r = get('SELECT shown, drilled, learned_at FROM repertoire_lines WHERE color = ? AND line = ?', color, line);
+    run('INSERT OR IGNORE INTO repertoire_lines (color, group_id, line) VALUES (?, ?, ?)', ...here);
+    const before = get('SELECT learned_at FROM repertoire_lines WHERE color = ? AND group_id = ? AND line = ?', ...here);
+    if (before.learned_at === null) run(`UPDATE repertoire_lines SET ${event} = ${event} + 1 WHERE color = ? AND group_id = ? AND line = ?`, ...here);
+    const r = get('SELECT shown, drilled, learned_at FROM repertoire_lines WHERE color = ? AND group_id = ? AND line = ?', ...here);
     const justLearned = r.learned_at === null && r.shown >= 1 && r.drilled >= DRILLS_TO_LEARN;
-    if (justLearned) run('UPDATE repertoire_lines SET learned_at = ? WHERE color = ? AND line = ?', now(), color, line);
+    if (justLearned) run('UPDATE repertoire_lines SET learned_at = ? WHERE color = ? AND group_id = ? AND line = ?', now(), ...here);
     return { shown: r.shown, drilled: r.drilled, learned: justLearned || r.learned_at !== null, justLearned };
   });
 }
 
 /**
- * Lines to learn again from the start (Openings → ↺ of a group, or of the whole repertoire): each of `lines` back to
+ * Lines of a group (its id; 0: in no group) to learn again from the start (Openings → ↺): each of `lines` back to
  * nothing done — a row of its own, not deleted: a line with no row whose moves were all drilled counts as learned
  * (learn.js learningLines) —, and the drill schedule of the repertoire's `moves` (ids, of `color`) started again, as a
  * move just added has it. Which lines and moves: learn.js resetOf. Returns how many: { lines, moves }.
  */
-export function resetLineProgress(color, lines, moves = []) {
+export function resetLineProgress(color, lines, moves = [], group = 0) {
   checkColor(color);
+  const g = groupOf(color, group)?.id || 0;
   if (!Array.isArray(lines) || !Array.isArray(moves) || lines.length > 20000 || moves.length > 50000) throw badRequest('Invalid lines');
   if (!lines.every(validLine)) throw badRequest('Invalid line');
   const ids = new Set(moves.map(Number));
   if (![...ids].every(id => Number.isInteger(id) && id > 0)) throw badRequest('Invalid moves');
   return tx(() => {
     const unique = new Set(lines);
-    for (const line of unique) run('INSERT INTO repertoire_lines (color, line) VALUES (?, ?) ON CONFLICT (color, line) DO UPDATE SET shown = 0, drilled = 0, learned_at = NULL', color, line);
+    for (const line of unique) run('INSERT INTO repertoire_lines (color, group_id, line) VALUES (?, ?, ?) ON CONFLICT (color, group_id, line) DO UPDATE SET shown = 0, drilled = 0, learned_at = NULL', color, g, line);
     const t = now();
     let n = 0;
-    for (const id of ids) n += run('UPDATE repertoire SET interval = 0, ease = 2.5, reps = 0, lapses = 0, due = ? WHERE id = ? AND color = ?', t, id, color).changes;
+    const fresh = 'interval = 0, ease = 2.5, reps = 0, lapses = 0, due = ?';
+    for (const id of ids)
+      n += (g ? run(`UPDATE repertoire_group_moves SET ${fresh} WHERE move_id = ? AND group_id = ?`, t, id, g) : run(`UPDATE repertoire SET ${fresh} WHERE id = ? AND color = ?`, t, id, color)).changes;
     return { lines: unique.size, moves: n };
   });
 }

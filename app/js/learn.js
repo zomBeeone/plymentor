@@ -49,25 +49,23 @@ export function learningLines(entries, progress, color) {
     .filter(l => l.mine.length);
 }
 
-/** The moves of some lines, each once. */
-export const movesOfLines = lines => [...new Map(lines.flatMap(l => l.moves).map(e => [e.id, e])).values()];
+/** The moves of some lines, each once — one two groups have, once in each (`scope`: the group a move is taken in). */
+export const movesOfLines = lines => [...new Map(lines.flatMap(l => l.moves).map(e => [`${e.scope || 0}:${e.id}`, e])).values()];
+
+/** A line among others: the same moves in two groups are two lines (`uid`), each learned on its own. */
+const lineId = l => l.uid || l.id;
 
 /**
- * What learning some lines again from the start touches (Openings → ↺ of a group, of the lines in no group, or of the
- * whole repertoire): { lines: their ids, set back to nothing done; moves: the ids of the student's moves (of `color`)
- * in them whose drill schedule starts again — not those a line of `others` has: a move another group's lines share
- * keeps its schedule for them; shared: the names of the others with one of these lines themselves (a line is the same
- * line in every group, so it is reset there too) }. others: [{ name, lines }], the other groups' learning lines.
+ * What learning a group's lines (or those in no group) again from the start touches there (Openings → ↺): { lines:
+ * their ids, set back to nothing done; moves: the ids of the student's moves (of `color`) in them, whose drill schedule
+ * starts again }. Other groups keep theirs, also for a line or a move they have too.
  */
-export function resetOf(lines, others, color) {
-  const ids = new Set(lines.map(l => l.id));
-  const elsewhere = new Set(others.flatMap(o => o.lines.flatMap(l => l.moves.map(e => e.id))));
+export function resetOf(lines, color) {
   return {
-    lines: [...ids],
+    lines: [...new Set(lines.map(l => l.id))],
     moves: movesOfLines(lines)
-      .filter(e => turnOf(e.fen) === color && !elsewhere.has(e.id))
+      .filter(e => turnOf(e.fen) === color)
       .map(e => e.id),
-    shared: others.filter(o => o.lines.some(l => ids.has(l.id))).map(o => o.name),
   };
 }
 
@@ -91,7 +89,7 @@ export function notesOf(e, scope, groups = []) {
 
 /** Of `list`, one to drill: not the line just done when another can be, among those drilled least. */
 function pick(list, last, rnd) {
-  const others = list.length > 1 ? list.filter(l => l.id !== last) : list;
+  const others = list.length > 1 ? list.filter(l => lineId(l) !== last) : list;
   const least = Math.min(...others.map(l => l.drilled));
   const first = others.filter(l => l.drilled === least);
   return first[Math.floor(rnd() * first.length)];
@@ -99,15 +97,15 @@ function pick(list, last, rnd) {
 
 /**
  * What a Learn session does next, from its lines as they stand: { kind: 'learn' | 'drill', line }, or null when all are
- * learned. session: { sinceDrill (new lines since the last in-between), last (the line just done), reviewed (a Set: the
- * learned lines that have come back and were played right) }.
+ * learned. session: { sinceDrill (new lines since the last in-between), last (the line just done: its uid, or id),
+ * reviewed (a Set: the learned lines that have come back and were played right, likewise) }.
  */
 export function nextStep(lines, session = {}, rnd = Math.random) {
   const fresh = lines.filter(l => !l.learned && !l.shown);
   const waiting = lines.filter(l => !l.learned && l.shown);
   if (!fresh.length && !waiting.length) return null;
   // (a learned line comes back once a session at most, and never right after it was done)
-  const learned = lines.filter(l => l.learned && l.id !== session.last && !session.reviewed?.has(l.id));
+  const learned = lines.filter(l => l.learned && lineId(l) !== session.last && !session.reviewed?.has(lineId(l)));
   const since = session.sinceDrill || 0;
   // (an in-between once in a while among new lines; only those when no new line is left, or too many wait for theirs)
   const inBetween = !fresh.length || waiting.length >= WAITING || (since > 0 && (since >= 2 || rnd() < 0.5));

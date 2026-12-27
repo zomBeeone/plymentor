@@ -32,14 +32,14 @@ const os = {
   repColor: stored('openings.repColor', 'white'),
   entries: { white: null, black: null }, // the repertoire's moves, each with the ids of its groups
   groups: { white: [], black: [] }, // { id, name, moves, studentMoves, due }
-  progress: { white: {}, black: {} }, // how far each line is learned: { line id: { shown, drilled, learned } }
+  progress: { white: {}, black: {} }, // how far each line is learned, group by group: { group id (0: none): { line id: { shown, drilled, learned } } }
   popup: null, // "Line learned": { id, text }
   target: stored('openings.groupTarget', { white: 0, black: 0 }), // the group "Add current line" puts the line into (0: none)
   folded: stored('openings.groupsFolded', []), // the groups shown without their lines, as "color:id" (other lines: id 0)
   newGroup: null, // the name typed for a new group (null: none being made)
   renaming: null, // { id, name } of the group being renamed
   deleting: null, // the group whose deletion is being asked
-  resetting: null, // the learning progress whose reset is being asked: { id (a group's, 0: no group, null: all), name, counts, shared }
+  resetting: null, // the learning progress whose reset is being asked: { id (a group's, 0: no group, null: all), name, counts }
   side: stored('openings.side', 'repertoire'), // next to the board: the repertoire or the coach
   compactTab: stored('openings.side', 'repertoire'), // a narrow window's one column: coach, repertoire, moves or explorer
   multipv: stored('openings.multipv', 3),
@@ -96,15 +96,43 @@ async function loadRep(color) {
   return r.entries;
 }
 
-const linesMemo = new WeakMap(); // a repertoire's moves (a new list at every load) → its lines, per group
-
-/** The lines of a repertoire with how far each is learned: of a group (its id), of no group (0), or of all (null). */
-function linesOfScope(color, id) {
+// Each group is its own — its moves, their notes and drill schedules, how far its lines are learned —, and so are the
+// lines in no group (id 0). A repertoire's moves (a new list at every load) → each one's moves and lines.
+const linesMemo = new WeakMap();
+const movesMemo = new WeakMap();
+function memoOf(map, color, id, make) {
   const list = os.entries[color] || [];
-  let memo = linesMemo.get(list);
-  if (!memo) linesMemo.set(list, (memo = new Map()));
-  if (!memo.has(id)) memo.set(id, learningLines(id === null ? list : id ? list.filter(e => e.groups.includes(id)) : otherLines(list), os.progress[color], color));
+  let memo = map.get(list);
+  if (!memo) map.set(list, (memo = new Map()));
+  if (!memo.has(id)) memo.set(id, make(list));
   return memo.get(id);
+}
+
+/** The groups of a repertoire (their ids), then the lines in no group (0). */
+const scopesOf = color => [...(os.groups[color] || []).map(g => g.id), 0];
+const nameOfScope = (color, id) => (os.groups[color] || []).find(g => g.id === id)?.name || ((os.groups[color] || []).length ? 'Other lines' : `your ${color} repertoire`);
+
+/** The moves of a group (its id), or of the lines in no group (0), each with its schedule there (`scope`: that id). */
+const movesOfScope = (color, id) =>
+  memoOf(movesMemo, color, id, list => (id ? list.filter(e => e.groups.includes(id)).map(e => ({ ...e, ...e.schedules?.[id], scope: id })) : otherLines(list).map(e => ({ ...e, scope: 0 }))));
+
+/**
+ * The lines of a group (its id) or in no group (0), with how far each is learned there — or of all of them (null): a
+ * line two groups have is two lines then, each learned in its own (`scope`, `uid`).
+ */
+function linesOfScope(color, id) {
+  return memoOf(linesMemo, color, id, () =>
+    id === null
+      ? scopesOf(color).flatMap(s => linesOfScope(color, s).map(l => ({ ...l, uid: `${s}:${l.id}` })))
+      : learningLines(movesOfScope(color, id), os.progress[color]?.[id], color).map(l => ({ ...l, scope: id })),
+  );
+}
+
+/** Some lines' moves by the position they are played in, group by group: Map(group id → byKey). */
+function mapsOf(lines) {
+  const maps = new Map();
+  for (const s of new Set(lines.map(l => l.scope))) maps.set(s, byKey(movesOfLines(lines.filter(l => l.scope === s))));
+  return maps;
 }
 
 /**
@@ -118,18 +146,8 @@ function lineCounts(lines, color) {
   return { total: lines.length, learned: learned.length, toLearn: lines.length - learned.length, due, begun };
 }
 
-/**
- * What resetting the learning progress of a group (its id), of the lines in no group (0) or of the whole repertoire
- * (null) touches (learn.js resetOf): the whole repertoire's are the lines of every one of them — a group's line that a
- * longer line of the repertoire goes on from is a line of its own.
- */
-function resetPlan(color, id) {
-  const groups = os.groups[color] || [];
-  if (id === null) return resetOf([null, 0, ...groups.map(g => g.id)].flatMap(s => linesOfScope(color, s)), [], color);
-  const others = groups.filter(g => g.id !== id).map(g => ({ name: g.name, lines: linesOfScope(color, g.id) }));
-  if (id !== 0) others.push({ name: 'Other lines', lines: linesOfScope(color, 0) });
-  return resetOf(linesOfScope(color, id), others, color);
-}
+/** What resetting the learning progress of a group (its id), of the lines in no group (0) or of all (null) touches: [{ group, lines, moves }] (learn.js resetOf). */
+const resetPlan = (color, id) => (id === null ? scopesOf(color) : [id]).map(group => ({ group, ...resetOf(linesOfScope(color, group), color) })).filter(p => p.lines.length);
 
 function byKey(entries) {
   const m = new Map();
@@ -344,10 +362,17 @@ export function Openings({ route }) {
     }
   };
 
-  const removeMove = async () => {
+  /** Deletes the move on the board, with what follows it, from one group (its id) or from the lines in no group (0). */
+  const removeMove = async group => {
     if (!inRep) return;
-    await post('/api/repertoire/remove', { color, key: inRep.key, uci: inRep.uci });
-    await loadRep(color);
+    try {
+      const r = await post('/api/repertoire/remove', { color, key: inRep.key, uci: inRep.uci, group });
+      const name = nameOfScope(color, group);
+      await loadRep(color);
+      toast(`Removed ${node.san} from ${name} (${r.removed} move${r.removed === 1 ? '' : 's'}).${groups.length ? ' Your other groups keep theirs.' : ''}`);
+    } catch (e) {
+      toast(e.message, 'error');
+    }
     rerender();
   };
 
@@ -419,15 +444,14 @@ export function Openings({ route }) {
   // ---- learning progress: reset (asks first) ----
   /** Asks whether to reset the learning progress of a group (its id), of the lines in no group (0) or of everything (null). */
   const askReset = (id, name, counts) => {
-    os.resetting = { id, color, name, counts, shared: resetPlan(color, id).shared, groups: groups.length };
+    os.resetting = { id, color, name, counts, groups: groups.length };
     rerender();
   };
   const resetProgress = async () => {
     const r = os.resetting;
     os.resetting = null;
     try {
-      const plan = resetPlan(r.color, r.id); // (the lines as they are now)
-      await post('/api/repertoire/lines/reset', { color: r.color, lines: plan.lines, moves: plan.moves });
+      for (const p of resetPlan(r.color, r.id)) await post('/api/repertoire/lines/reset', { color: r.color, ...p }); // (the lines as they are now)
       await loadRep(r.color);
       toast(`Progress reset: ${r.name} has every line to learn again.`, 'success');
     } catch (e) {
@@ -452,7 +476,9 @@ export function Openings({ route }) {
     os.drill = {
       color,
       group: g ? { id: g.id, name: g.name } : null,
-      map: byKey(movesOfLines(lines)),
+      maps: mapsOf(lines),
+      map: new Map(),
+      scope: 0, // (the group of the line being played)
       learn: { lines, session: { reviewed: new Set() }, step: null, at: 0, perfect: true },
       feedback: null,
       note: null,
@@ -482,7 +508,11 @@ export function Openings({ route }) {
     l.step = step;
     l.at = 0;
     l.perfect = true;
-    d.feedback = step.kind === 'learn' ? { kind: 'info', text: 'A new line: repeat its moves on the board.' } : { kind: 'info', text: 'Now from memory: play this line.' };
+    d.scope = step.line.scope;
+    d.map = d.maps.get(d.scope);
+    // (every group is learned on its own: whose line it is, when all of them are being learned)
+    const of = !d.group && groups.length ? ` (${nameOfScope(d.color, d.scope)})` : '';
+    d.feedback = step.kind === 'learn' ? { kind: 'info', text: `A new line${of}: repeat its moves on the board.` } : { kind: 'info', text: `Now from memory${of}: play this line.` };
     ctrl.setTree(new Tree());
     learnMove();
   }
@@ -502,7 +532,7 @@ export function Openings({ route }) {
       if (kind === 'learn') {
         d.arrows = [{ orig: e.uci.slice(0, 2), dest: e.uci.slice(2, 4), brush: 'green' }];
         d.feedback = { kind: 'info', text: `Your move: ${e.san}` };
-        d.note = noteOf(e, d.group?.id ?? null, d.color);
+        d.note = noteOf(e, d.scope, d.color);
       }
     } else {
       const step = l.step;
@@ -528,9 +558,9 @@ export function Openings({ route }) {
     const { kind, line } = l.step;
     if (r.node.uci === want.uci) {
       if (kind === 'drill') d.correct++;
-      if (kind === 'drill' && line.learned) post('/api/repertoire/review', { id: want.id, grade: d.firstTry ? 2 : 1 }).catch(() => {});
+      if (kind === 'drill' && line.learned) post('/api/repertoire/review', { id: want.id, grade: d.firstTry ? 2 : 1, group: d.scope }).catch(() => {});
       d.feedback = { kind: 'good', text: `✓ ${r.node.label}` };
-      d.note = noteOf(want, d.group?.id ?? null, d.color);
+      d.note = noteOf(want, d.scope, d.color);
       l.at++;
       return learnMove();
     }
@@ -539,7 +569,7 @@ export function Openings({ route }) {
     if (kind === 'drill' && !other) {
       d.wrong++;
       l.perfect = false;
-      if (d.firstTry && line.learned) post('/api/repertoire/review', { id: want.id, grade: 0 }).catch(() => {});
+      if (d.firstTry && line.learned) post('/api/repertoire/review', { id: want.id, grade: 0, group: d.scope }).catch(() => {});
     }
     d.firstTry = false;
     d.expected = null;
@@ -562,12 +592,13 @@ export function Openings({ route }) {
     const { kind, line } = l.step;
     d.arrows = [];
     d.expected = null;
-    l.session.last = line.id;
+    l.session.last = line.uid || line.id;
     const record = event => {
       // (the numbers on the screen go along: a group's lines and all of them are lists of their own)
-      os.progress[d.color] = { ...os.progress[d.color], [line.id]: { shown: line.shown, drilled: line.drilled, learned: line.drilled >= DRILLS_TO_LEARN } };
+      const all = os.progress[d.color];
+      os.progress[d.color] = { ...all, [line.scope]: { ...all[line.scope], [line.id]: { shown: line.shown, drilled: line.drilled, learned: line.drilled >= DRILLS_TO_LEARN } } };
       linesMemo.delete(os.entries[d.color]);
-      post('/api/repertoire/lines', { color: d.color, line: line.id, event }).catch(e => toast(e.message, 'error'));
+      post('/api/repertoire/lines', { color: d.color, line: line.id, event, group: line.scope }).catch(e => toast(e.message, 'error'));
     };
     if (kind === 'learn') {
       line.shown++;
@@ -578,7 +609,7 @@ export function Openings({ route }) {
       l.session.sinceDrill = 0;
       if (!l.perfect) d.feedback = { kind: 'bad', text: 'Not this time: it comes again.' };
       else if (line.learned) {
-        l.session.reviewed.add(line.id); // (played right: it does not come back in this session)
+        l.session.reviewed.add(line.uid || line.id); // (played right: it does not come back in this session)
         d.feedback = { kind: 'good', text: 'Right, you still know it.' };
       } else {
         line.drilled++;
@@ -619,7 +650,9 @@ export function Openings({ route }) {
     os.drill = {
       color,
       group: g ? { id: g.id, name: g.name } : null,
-      map: byKey(movesOfLines(lines)),
+      maps: mapsOf(lines),
+      map: new Map(),
+      scope: 0, // (the group whose line is being played: each is drilled on its own, also when all are)
       feedback: { kind: 'info', text: g ? `Play your repertoire moves: ${g.name}.` : 'Play your repertoire moves.' },
       note: null,
       correct: 0,
@@ -652,10 +685,21 @@ export function Openings({ route }) {
     return n;
   }
 
+  /** The next line of a Drill of everything: from one group's lines, one with more moves due rather. */
+  function pickScope(d) {
+    const scopes = [...d.maps.keys()];
+    const weights = scopes.map(s => 1 + 3 * dueBelow(d.maps.get(s), INITIAL_FEN));
+    let x = Math.random() * weights.reduce((a, b) => a + b, 0);
+    const i = weights.findIndex(w => (x -= w) <= 0);
+    d.scope = scopes[Math.max(0, i)];
+    d.map = d.maps.get(d.scope);
+  }
+
   function drillStep() {
     const d = os.drill;
     if (!d) return;
     const n = ctrl.node;
+    if (!n.ply) pickScope(d);
     const list = d.map.get(repKey(n.fen)) || [];
     d.arrows = [];
     if (!list.length) {
@@ -707,15 +751,15 @@ export function Openings({ route }) {
     if (hit) {
       d.correct++;
       d.feedback = { kind: 'good', text: `✓ ${r.node.label}` };
-      d.note = noteOf(hit, d.group?.id ?? null, d.color);
-      post('/api/repertoire/review', { id: hit.id, grade: d.firstTry ? 2 : 1 }).catch(() => {});
+      d.note = noteOf(hit, d.scope, d.color);
+      post('/api/repertoire/review', { id: hit.id, grade: d.firstTry ? 2 : 1, group: d.scope }).catch(() => {});
       d.expected = null;
       drillStep();
     } else {
       d.wrong++;
-      if (d.firstTry) post('/api/repertoire/review', { id: d.expected[0].id, grade: 0 }).catch(() => {});
+      if (d.firstTry) post('/api/repertoire/review', { id: d.expected[0].id, grade: 0, group: d.scope }).catch(() => {});
       d.firstTry = false;
-      d.feedback = { kind: 'bad', text: `${r.node.san} is not in ${d.group ? d.group.name : 'your repertoire'}. Play ${d.expected.map(e => e.san).join(' or ')}.` };
+      d.feedback = { kind: 'bad', text: `${r.node.san} is not in ${groups.length ? nameOfScope(d.color, d.scope) : 'your repertoire'}. Play ${d.expected.map(e => e.san).join(' or ')}.` };
       d.arrows = d.expected.map(e => ({ orig: e.uci.slice(0, 2), dest: e.uci.slice(2, 4), brush: 'green' }));
       rerender();
       setTimeout(() => {
@@ -794,14 +838,17 @@ export function Openings({ route }) {
   const explorer = html`<div class="panel grow"><div class="panel-body"><${Explorer} fen=${node.fen} line=${ctrl.tree.isStandardStart ? ctrl.tree.ucis(node) : null} onPlay=${onMove} /></div></div>`;
   // The repertoire's groups as folders (each with its lines from the start), then the lines in no group. Without
   // groups, the one tree.
-  const loose = groups.length ? otherLines(entries) : [];
+  const loose = groups.length ? movesOfScope(color, 0) : [];
   const folders = [
-    ...groups.map(g => ({ ...g, entries: entries.filter(e => e.groups.includes(g.id)), lines: lineCounts(linesOfScope(color, g.id), color) })),
+    ...groups.map(g => ({ ...g, entries: movesOfScope(color, g.id), lines: lineCounts(linesOfScope(color, g.id), color) })),
     ...(loose.length ? [{ id: 0, name: 'Other lines', entries: loose, ...countsOf(entries.filter(e => !e.groups.length), color), lines: lineCounts(linesOfScope(color, 0), color) }] : []),
   ];
   const all = lineCounts(linesOfScope(color, null), color);
-  const begunAnywhere = all.begun > 0 || folders.some(f => f.lines.begun > 0); // (a group's line may be shorter than the repertoire's)
+  const begunAnywhere = all.begun > 0;
   const inGroups = inRep ? inRep.groups.map(id => groups.find(g => g.id === id)).filter(Boolean) : [];
+  // where the move on the board can be deleted: in the group chosen (a line clicked in a folder chooses it), else in each place that has it
+  const places = inRep ? [...inGroups.map(g => g.id), ...(movesOfScope(color, 0).some(e => e.id === inRep.id) ? [0] : [])] : [];
+  const removable = target && places.includes(target.id) ? [target.id] : places;
   const repertoire = html`<div class="panel grow">
     <div class="panel-head">
       <div class="btn-group">${['white', 'black'].map(c => html`<button class=${cls('btn small', color === c && 'active')} onClick=${() => setColor(c)}>${c === 'white' ? 'White' : 'Black'} repertoire</button>`)}</div>
@@ -813,7 +860,7 @@ export function Openings({ route }) {
         class="btn small primary"
         disabled=${!!d || !node.ply}
         onClick=${addLine}
-        title=${target ? `Adds the moves from the start to here — and your repertoire's moves after them — to ${target.name}` : 'Adds every move from the start to the current position'}
+        title=${target ? `Adds the moves from the start to here — and your lines in no group that go on from them — to ${target.name}` : 'Adds every move from the start to the current position'}
       >
         Add current line
       </button>
@@ -851,7 +898,13 @@ export function Openings({ route }) {
         g => html`<span class="chip">${g.name}<button title=${`Take this line out of ${g.name} (its moves stay in your repertoire)`} onClick=${() => ungroup(g)}>✕</button></span>`,
       )}
       <span class="spacer"></span>
-      <button class="btn small danger" onClick=${removeMove} title="Removes the move from your repertoire, with what follows it">Remove ${node.san}</button>
+      ${removable.map(
+        id => html`<button
+          class="btn small danger rep-remove"
+          onClick=${() => removeMove(id)}
+          title=${groups.length ? `Deletes the move from ${nameOfScope(color, id)}, with what follows it there; your other groups keep it` : 'Removes the move from your repertoire, with what follows it'}
+        >Remove ${node.san}${groups.length ? ` from ${nameOfScope(color, id)}` : ''}</button>`,
+      )}
     </div>`}
     <div class="panel-body">
       ${os.newGroup !== null &&
@@ -871,7 +924,7 @@ export function Openings({ route }) {
               busy=${!!d}
               renaming=${os.renaming?.id === f.id ? os.renaming.name : null}
               onToggle=${() => toggleFolder(f.id)}
-              onPick=${p => (f.id && setTarget(color, f.id), loadLine(p))}
+              onPick=${p => (setTarget(color, f.id), loadLine(p))}
               onLearn=${() => startLearn(f.id)}
               onDrill=${() => startDrill(f.id)}
               onReset=${() => askReset(f.id, f.name, f.lines)}
@@ -1123,7 +1176,7 @@ function RepFolder({ folder: f, color, open, current, busy, renaming, onToggle, 
 function DeleteGroup({ group: g, onClose, onDelete }) {
   return html`<div class="modal-backdrop" onClick=${onClose}><div class="modal" onClick=${e => e.stopPropagation()}>
     <h2>Delete the group ${g.name}?</h2>
-    <p>It has ${g.moves} move${g.moves === 1 ? '' : 's'}. You can delete its lines with it — moves that your other lines need stay — or keep them in your repertoire, outside any group.</p>
+    <p>It has ${g.moves} move${g.moves === 1 ? '' : 's'}. You can delete its lines with it — your other groups keep theirs — or keep them in your repertoire, outside any group.</p>
     <div class="actions">
       <button class="btn ghost" onClick=${onClose}>Cancel</button>
       <button class="btn" onClick=${() => onDelete(true)}>Keep its lines</button>
@@ -1134,7 +1187,7 @@ function DeleteGroup({ group: g, onClose, onDelete }) {
 
 /**
  * Asks before the learning progress of a group (or of the lines in no group, or of the whole repertoire) is reset: what
- * goes, and — for a group — that the others keep theirs, except a line one of them has too (the same line).
+ * goes, and — for a group — that the others keep theirs.
  */
 function ResetProgress({ what: r, onClose, onReset }) {
   const c = r.counts;
@@ -1148,7 +1201,7 @@ function ResetProgress({ what: r, onClose, onReset }) {
       schedule of ${c.total === 1 ? 'its' : 'their'} moves starts over. This cannot be undone.
     </p>
     ${r.id !== null &&
-    html`<p class="muted">${r.shared.length ? `Your other groups keep their progress, except the lines they have too: those are reset in ${r.shared.join(', ')} as well.` : 'Your other groups keep their progress.'}</p>`}
+    html`<p class="muted">Your other groups keep their progress.</p>`}
     <div class="actions">
       <button class="btn ghost" onClick=${onClose}>Cancel</button>
       <button class="btn danger" onClick=${onReset}>Reset progress</button>

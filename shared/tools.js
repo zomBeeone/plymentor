@@ -355,7 +355,7 @@ export const TOOL_DEFS = [
     name: 'get_repertoire',
     readOnly: true,
     description:
-      "The student's White or Black opening repertoire (the tree they drill in Openings → Repertoire): its groups — the student's folders of lines, e.g. \"French\", each drilled on its own or with the rest —, every line from the initial position (group by group, then the lines in no group) with the notes on its moves — each group has its own notes, a move in two groups may have a note in one and not the other —, and how many of their moves are due for review. Read it before you suggest changes to it.",
+      "The student's White or Black opening repertoire (the tree they drill in Openings → Repertoire): its groups — the student's folders of lines, e.g. \"French\", each drilled on its own or with the rest —, every line from the initial position (group by group, then the lines in no group) with the notes on its moves — each group is separate: its own lines, notes and learning progress, also for a move two groups have —, and how many of their moves are due for review. Read it before you suggest changes to it.",
     input_schema: {
       type: 'object',
       properties: {
@@ -369,7 +369,7 @@ export const TOOL_DEFS = [
   {
     name: 'add_to_repertoire',
     description:
-      "Add an opening line to the student's repertoire (their White or Black repertoire tree) so they can drill it. The line is given in SAN from the initial position. With group, the line — and what the repertoire has after its last move — goes into that group of the student's (made when there is none of that name): keep an opening's lines together, e.g. in \"French\". A line already in the repertoire is put into a group the same way. Only use it when the student wants the line.",
+      "Add an opening line to the student's repertoire (their White or Black repertoire tree) so they can drill it. The line is given in SAN from the initial position. With group, the line — and the student's lines in no group that go on from its last move — goes into that group of the student's (made when there is none of that name): keep an opening's lines together, e.g. in \"French\". A line already in the repertoire is put into a group the same way. Only use it when the student wants the line.",
     input_schema: {
       type: 'object',
       properties: {
@@ -385,13 +385,13 @@ export const TOOL_DEFS = [
   {
     name: 'remove_from_repertoire',
     description:
-      'Remove a move from the student\'s White or Black repertoire, with everything that follows it (the moves no other line leads to). Give the line from the initial position up to and including the move to remove, in SAN: ["e4", "e5", "f4"] removes 2. f4 and its continuations, ["e4"] the whole 1. e4 part. With group, the line only leaves that group: its moves stay in the repertoire (in their other groups, or in none). Only use it when the student wants it.',
+      'Remove a move from the student\'s White or Black repertoire, with everything that follows it (the moves no other line leads to). Give the line from the initial position up to and including the move to remove, in SAN: ["e4", "e5", "f4"] removes 2. f4 and its continuations, ["e4"] the whole 1. e4 part. Each group is separate: with group, only that group loses it, and the other groups and the lines in no group keep theirs; without, it goes from the lines in no group (or from the only group that has it). Only use it when the student wants it.',
     input_schema: {
       type: 'object',
       properties: {
         color: { type: 'string', enum: ['white', 'black'], description: 'Which repertoire.' },
         moves: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 40, description: 'The line from the initial position; its last move is removed.' },
-        group: { type: 'string', description: 'Only take the line out of this group (its name).' },
+        group: { type: 'string', description: 'The group to remove it from (its name).' },
       },
       required: ['color', 'moves'],
       additionalProperties: false,
@@ -400,7 +400,7 @@ export const TOOL_DEFS = [
   {
     name: 'edit_repertoire_group',
     description:
-      "Make, rename or delete a group of the student's White or Black repertoire (their folders of lines, e.g. \"French\"). Deleting a group deletes its lines too — the moves that no other group or line needs — unless keep_lines is true: then they stay in the repertoire, in no group. Lines go into a group with add_to_repertoire. Only use it when the student wants it.",
+      "Make, rename or delete a group of the student's White or Black repertoire (their folders of lines, e.g. \"French\"). Each group is separate: deleting one deletes its lines, never another group's, unless keep_lines is true: then they stay in the repertoire, in no group. Lines go into a group with add_to_repertoire. Only use it when the student wants it.",
     input_schema: {
       type: 'object',
       properties: {

@@ -990,6 +990,15 @@ async function main() {
     await page.waitFor(`/Your move: e6/.test(document.querySelector('.feedback')?.innerText || '')`, { timeout: 8000, what: 'the first line given again' });
     await page.click('button', 'Stop learning');
     await page.waitFor(`!document.querySelector('.feedback')`, { what: 'the Learn stopped' });
+    // a move both groups have, deleted from one: the other keeps it, with everything after it
+    await page.eval(`[...${folder('Sicilian')}.querySelectorAll('.rep-tree .vm')].find(v => v.textContent.startsWith('1. e4')).click()`);
+    await page.waitFor(`[...document.querySelectorAll('.rep-remove')].map(b => b.textContent.trim()).join() === 'Remove e4 from Sicilian'`, { what: 'the button names the group whose line was clicked' });
+    await page.click('.rep-remove', 'Remove e4 from Sicilian');
+    await page.waitFor(`${moves('Sicilian')} <= 0 && ${moves('French Defence')} === 9 && /Removed e4 from Sicilian \\(2 moves\\)/.test(document.querySelector('.toasts')?.innerText || '')`, { what: 'the Sicilian empty, French Defence whole' });
+    for (const sq of ['c7', 'c5']) await page.clickSquare('.board-area .cg-wrap', sq, side);
+    await page.waitFor(`document.querySelector('.panel.moves .movelist .active')?.textContent.includes('c5')`, { what: '1...c5 on the board' });
+    await page.click('.rep-actions button', 'Add current line');
+    await page.waitFor(`${moves('Sicilian')} === 2 && ${moves('French Defence')} === 9`, { what: 'the line in the Sicilian again' });
     // a group deleted with its lines: 1. e4 stays, French Defence has it too
     await page.eval(`${folder('Sicilian')}.querySelector('button[title="Delete the group"]').click()`);
     await page.waitFor(`/Delete the group Sicilian\\?/.test(document.querySelector('.modal h2')?.innerText || '')`, { what: 'the delete dialog' });

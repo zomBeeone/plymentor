@@ -25,7 +25,6 @@ import {
   createRepertoireGroup,
   renameRepertoireGroup,
   deleteRepertoireGroup,
-  removeFromRepertoireGroup,
   otherRepertoireMoves,
   groupMoves,
 } from '../training.js';
@@ -745,7 +744,7 @@ const executors = {
     const key = keyOf(posFromFen(r.steps.length > 1 ? r.steps.at(-2).fen : INITIAL_FEN));
     const label = moveLabel(last.moveNumber, last.color, last.san);
     const entries = repertoire(color);
-    const g = group === undefined ? null : groupNamed(color, group);
+    let g = group === undefined ? null : groupNamed(color, group);
     const among = g ? entries.filter(e => e.groups.includes(g.id)) : entries;
     if (!among.some(e => e.key === key && e.uci === last.uci)) {
       const there = among.filter(e => e.key === key).map(e => e.san);
@@ -753,15 +752,19 @@ const executors = {
         `${label} is not in ${g ? `the group "${g.name}" of ` : ''}the student's ${color} repertoire after ${r.steps.length > 1 ? formatLine(initialPos(), r.steps.slice(0, -1).map(s => s.san)) : 'the initial position'}${there.length ? `; there it has ${there.join(', ')}` : ''}. get_repertoire shows its lines.`,
       );
     }
-    if (g) {
-      const { taken } = removeFromRepertoireGroup(g.id, key, last.uci);
-      ctx.emit({ type: 'ui', action: 'repertoire_updated', color });
-      return `Took ${label} out of the group "${g.name}" of the student's ${color} repertoire, with the line it is on: ${taken === 1 ? '1 move left the group and stays' : `${taken} moves left the group and stay`} in the repertoire.`;
+    // (each group is its own: with no group named, the lines in no group — or the one group that has the move)
+    const loose = otherRepertoireMoves(entries).some(e => e.key === key && e.uci === last.uci);
+    if (!g && !loose) {
+      const ids = entries.find(e => e.key === key && e.uci === last.uci).groups;
+      const having = repertoireGroups(color, entries).filter(x => ids.includes(x.id));
+      if (having.length > 1) throw new ToolError(`${label} is in several groups: ${having.map(x => `"${x.name}"`).join(', ')}. Each group is separate: say which one to remove it from (group), once for each.`);
+      g = having[0];
     }
-    removeFromRepertoire(color, key, last.uci);
-    const removed = entries.length - repertoire(color).length;
+    const { removed } = removeFromRepertoire(color, key, last.uci, g?.id);
     ctx.emit({ type: 'ui', action: 'repertoire_updated', color });
-    return `Removed ${label} from the student's ${color} repertoire, with what followed it: ${removed} move${removed === 1 ? '' : 's'} in all.`;
+    const groups = repertoireGroups(color).length;
+    const from = g ? `the group "${g.name}" of ` : groups ? 'the lines in no group of ' : '';
+    return `Removed ${label} from ${from}the student's ${color} repertoire, with what followed it${groups ? ' there' : ''}: ${removed} move${removed === 1 ? '' : 's'} in all.${groups ? ' The other groups keep theirs.' : ''}`;
   },
 
   async add_to_repertoire({ color, moves, comment, group }, ctx) {

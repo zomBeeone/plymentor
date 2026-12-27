@@ -6,7 +6,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { openBackend, closeBackend } from './setup.mjs';
 import { handle } from '../../app/js/backend/router.js';
-import { run, migrateGroupNotes } from '../../app/js/backend/db.js';
+import { run, all, migrateGroupNotes, migrateGroupProgress } from '../../app/js/backend/db.js';
 import { executeTool } from '../../app/js/backend/coach/tools.js';
 import { buildBoardContext } from '../../app/js/backend/coach/context.js';
 import { PLAY_LEVELS } from '../../app/js/backend/engine/pool.js';
@@ -215,9 +215,16 @@ test('the coach reads the groups, puts lines into them, takes them out, and make
   assert.match((await t('get_repertoire', { color: 'white', group: 'SPANISH' })).content, /^The student's white repertoire, group "Spanish" \(6 moves, .*\n- 1\. e4 e5 2\. Nf3 Nc6 3\. Bb5\n- 1\. e4 e5 2\. Nf3 Nc6 3\. Bc4$/);
   const none = await t('get_repertoire', { color: 'white', group: 'Dutch' });
   assert.deepEqual([none.isError, none.content], [true, `The student's white repertoire has no group called "Dutch"; its groups: "Against the French", "Spanish".`]);
-  // a line out of a group (its moves stay), not a line the group does not have
+  // a move deleted from a group — that group's only —, not one the group does not have; in several groups, the coach must say which
+  await t('add_to_repertoire', { color: 'white', moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4'], group: 'Italian' });
+  const which = await t('remove_from_repertoire', { color: 'white', moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4'] });
+  assert.deepEqual([which.isError, which.content], [true, '3. Bc4 is in several groups: "Italian", "Spanish". Each group is separate: say which one to remove it from (group), once for each.']);
   const out = await t('remove_from_repertoire', { color: 'white', moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4'], group: 'Spanish' });
-  assert.equal(out.content, `Took 3. Bc4 out of the group "Spanish" of the student's white repertoire, with the line it is on: 1 move left the group and stays in the repertoire.`);
+  assert.equal(out.content, `Removed 3. Bc4 from the group "Spanish" of the student's white repertoire, with what followed it there: 1 move in all. The other groups keep theirs.`);
+  assert.match((await t('get_repertoire', { color: 'white', group: 'Italian' })).content, /3\. Bc4$/);
+  assert.match((await t('remove_from_repertoire', { color: 'white', moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4'] })).content, /^Removed 3\. Bc4 from the group "Italian" of/, 'the one group left that has it');
+  await t('edit_repertoire_group', { color: 'white', action: 'delete', group: 'Italian' });
+  assert.match((await t('get_repertoire', { color: 'white', group: 'Spanish' })).content, /\n- 1\. e4 e5 2\. Nf3 Nc6 3\. Bb5$/, 'deleting a group with the same moves leaves this one whole');
   const notThere = await t('remove_from_repertoire', { color: 'white', moves: ['d4'], group: 'Spanish' });
   assert.match(notThere.content, /^1\. d4 is not in the group "Spanish" of the student's white repertoire after the initial position; there it has e4\./);
   // the groups themselves
@@ -230,7 +237,7 @@ test('the coach reads the groups, puts lines into them, takes them out, and make
   assert.match(kept.content, /^Deleted the group "Ruy Lopez" .*; its lines stay in the repertoire/);
   const gone = await t('edit_repertoire_group', { color: 'white', action: 'delete', group: "Queen's Gambit" });
   assert.equal(gone.content, `Deleted the group "Queen's Gambit" of the student's white repertoire, with its lines: 3 moves left the repertoire (the moves other lines need stay).`);
-  assert.match((await t('get_repertoire', { color: 'white' })).content, /in 1 group .*\n.*\n\(no lines yet\)\nIn no group:\n- 1\. e4 e5 2\. Nf3 Nc6 3\. Bb5\n- 1\. e4 e5 2\. Nf3 Nc6 3\. Bc4$/);
+  assert.match((await t('get_repertoire', { color: 'white' })).content, /in 1 group .*\n.*\n\(no lines yet\)\nIn no group:\n- 1\. e4 e5 2\. Nf3 Nc6 3\. Bb5$/);
   const n = ui.length;
   assert.equal((await t('edit_repertoire_group', { color: 'white', action: 'delete', group: 'Nope' })).isError, true);
   assert.equal((await t('edit_repertoire_group', { color: 'white', action: 'merge', group: 'x' })).isError, true, 'the input is checked');
@@ -305,6 +312,7 @@ test('the notes kept before each group had its own: at the update every group wi
     return lines.map(l => [l, entryOf(r.entries, l).comment, entryOf(r.entries, l).notes]);
   };
   migrateGroupNotes();
+  migrateGroupProgress(); // (as the app does: one version after the other)
   const want = [
     ['e4', 'Old note on e4', { [french.id]: 'Old note on e4', [caro.id]: 'Old note on e4' }], // (in both groups: in both)
     ['e4 e6', 'Old note on e4 e6', { [french.id]: 'Old note on e4 e6' }],
@@ -323,4 +331,146 @@ test('the notes kept before each group had its own: at the update every group wi
   const r = await rep('white');
   assert.equal(entryOf(r.entries, 'e4').notes[sicilian.id], undefined);
   assert.deepEqual([entryOf(r.entries, 'e4 e6 d4 d5').notes, entryOf(r.entries, 'e4 e6 d4 d5').comment], [{ [french.id]: 'The French centre' }, null]);
+});
+
+const group = (color, name) => handle('POST', '/api/repertoire/groups', { color, name });
+const remove = (color, line, id = 0) => {
+  const moves = line.split(' ');
+  return handle('POST', '/api/repertoire/remove', { color, key: keyAfter(moves.slice(0, -1).join(' ')), uci: playLine(INITIAL_FEN, moves).steps.at(-1).uci, group: id });
+};
+const ucis = line => playLine(INITIAL_FEN, line.split(' ')).steps.map(s => s.uci).join(' ');
+/** A colour's repertoire emptied, groups and all. */
+async function clear(color) {
+  for (const g of (await rep(color)).groups) await handle('DELETE', `/api/repertoire/groups/${g.id}`);
+  run('DELETE FROM repertoire WHERE color = ?', color);
+  run('DELETE FROM repertoire_lines WHERE color = ?', color);
+}
+
+test('each group is its own: a move deleted from one stays in the others and in the lines in no group; a line added takes nothing of another group', async () => {
+  await clear('white');
+  const a = await group('white', 'A');
+  const b = await group('white', 'B');
+  await add('white', 'e4 e5 Nf3 Nc6 Bb5 a6', a.id);
+  await add('white', 'e4 e5 Nf3 Nc6 Bc4', a.id);
+  // the same moves into B: only the line given, not what A has after it
+  await add('white', 'e4 e5 Nf3', b.id);
+  let r = await rep('white');
+  assert.deepEqual(sans(r.entries, b.id), ['Nf3', 'e4', '…e5']);
+  await add('white', 'e4 e5 Nf3 Nc6 Bb5', b.id);
+  await add('white', 'e4 e5 Nf3 d6'); // (in no group)
+
+  assert.deepEqual(await remove('white', 'e4 e5 Nf3 Nc6', a.id), { removed: 4 });
+  r = await rep('white');
+  assert.deepEqual(sans(r.entries, a.id), ['Nf3', 'e4', '…e5']);
+  assert.deepEqual(sans(r.entries, b.id), ['Bb5', 'Nf3', 'e4', '…Nc6', '…e5'], 'B has them all');
+  assert.ok(!r.entries.some(e => ['Bc4', 'a6'].includes(e.san)), 'what only A had is gone, not left in no group');
+  // the whole of A: the lines in no group keep the moves that lead to them
+  assert.deepEqual(await remove('white', 'e4', a.id), { removed: 3 });
+  assert.deepEqual(await remove('white', 'e4', b.id), { removed: 5 });
+  r = await rep('white');
+  assert.deepEqual(r.entries.map(e => [e.san, e.groups]), [['e4', []], ['e5', []], ['Nf3', []], ['d6', []]]);
+  // from the lines in no group: a group keeps its own
+  await add('white', 'e4 c5 Nf3', b.id);
+  await add('white', 'e4 e5', b.id);
+  await add('white', 'e4 g6');
+  await add('white', 'd4');
+  assert.deepEqual(await remove('white', 'e4'), { removed: 2 });
+  r = await rep('white');
+  assert.deepEqual(sans(r.entries, 0), ['d4']);
+  assert.deepEqual(sans(r.entries, b.id), ['Nf3', 'Nf3', 'e4', '…c5', '…d6', '…e5'], '1. e4 e5 brought its lines in no group with it');
+  // a group the move is not in, or of the other colour
+  await assert.rejects(remove('white', 'e4', a.id), e => e.status === 400 && /not in the group “A”/.test(e.message));
+  await assert.rejects(remove('white', 'c4'), e => e.status === 400 && /in no group/.test(e.message));
+  await assert.rejects(remove('black', 'e4', a.id), e => e.status === 400 && /no such group/.test(e.message));
+  await clear('white');
+});
+
+test('each group is its own: how far a line is learned, the drill schedule of its moves, and starting over', async () => {
+  await clear('white');
+  const a = await group('white', 'A');
+  const b = await group('white', 'B');
+  for (const g of [a, b]) await add('white', 'e4 e5 Nf3', g.id);
+  const L = ucis('e4 e5 Nf3');
+  for (const event of ['shown', 'drilled', 'drilled']) await handle('POST', '/api/repertoire/lines', { color: 'white', line: L, event, group: a.id });
+  let r = await rep('white');
+  assert.deepEqual([r.progress[a.id][L].learned, r.progress[b.id], r.progress[0]], [true, undefined, {}]);
+  const e4 = entryOf(r.entries, 'e4');
+  await handle('POST', '/api/repertoire/review', { id: e4.id, grade: 2, group: a.id });
+  r = await rep('white');
+  const at = (line, g) => entryOf(r.entries, line).schedules[g.id];
+  assert.deepEqual([at('e4', a).reps, at('e4', b).reps, entryOf(r.entries, 'e4').reps], [1, 0, 0]);
+  assert.deepEqual(r.groups.map(g => [g.name, g.due]), [['A', 1], ['B', 2]]);
+  await assert.rejects(handle('POST', '/api/repertoire/lines', { color: 'black', line: L, event: 'shown', group: a.id }), e => e.status === 400);
+  // B started over: A as it was
+  assert.deepEqual(await handle('POST', '/api/repertoire/lines/reset', { color: 'white', group: b.id, lines: [L], moves: [e4.id] }), { lines: 1, moves: 1 });
+  r = await rep('white');
+  assert.deepEqual([r.progress[a.id][L].learned, r.progress[b.id][L].learned, at('e4', a).reps], [true, false, 1]);
+  // A deleted keeping its lines: B still has them, A's progress goes; a new group with A's number begins anew
+  await handle('DELETE', `/api/repertoire/groups/${a.id}`);
+  r = await rep('white');
+  assert.deepEqual([Object.keys(r.progress).map(Number).sort((x, y) => x - y), r.entries.length], [[0, b.id], 3]);
+  await clear('white');
+});
+
+test('a line that goes from no group into a group brings its progress and schedule, and takes them back when it leaves; another group’s it never gets', async () => {
+  await clear('white');
+  await add('white', 'd4 d5 c4');
+  const L = ucis('d4 d5 c4');
+  for (const event of ['shown', 'drilled', 'drilled']) await handle('POST', '/api/repertoire/lines', { color: 'white', line: L, event });
+  let r = await rep('white');
+  await handle('POST', '/api/repertoire/review', { id: entryOf(r.entries, 'd4').id, grade: 2 });
+  const a = await group('white', 'A');
+  await add('white', 'd4', a.id); // (with what the lines in no group have after it)
+  r = await rep('white');
+  assert.deepEqual([sans(r.entries, a.id), r.progress[a.id][L].learned, entryOf(r.entries, 'd4').schedules[a.id].reps], [['c4', 'd4', '…d5'], true, 1]);
+  const b = await group('white', 'B');
+  await add('white', 'd4 d5 c4', b.id);
+  r = await rep('white');
+  assert.deepEqual([r.progress[b.id], entryOf(r.entries, 'd4').schedules[b.id].reps], [undefined, 0], 'B learns it anew');
+  await handle('DELETE', `/api/repertoire/groups/${b.id}`);
+  await handle('POST', '/api/repertoire/review', { id: entryOf(r.entries, 'd4').id, grade: 2, group: a.id });
+  await handle('DELETE', `/api/repertoire/groups/${a.id}?keep=1`);
+  r = await rep('white');
+  assert.deepEqual([r.groups.length, r.progress, entryOf(r.entries, 'd4').reps], [0, { 0: { [L]: { shown: 1, drilled: 2, learned: true } } }, 2]);
+  await clear('white');
+});
+
+test('the progress kept before each group had its own: at the update every group with the line, and with the move, has it — nothing learned is lost', async () => {
+  await clear('white');
+  const a = await group('white', 'A');
+  const b = await group('white', 'B');
+  const c = await group('white', 'C');
+  for (const g of [a, b]) await add('white', 'e4 e5 Nf3', g.id);
+  await add('white', 'e4 c5', c.id);
+  await add('white', 'd4 d5');
+  const [L, D] = [ucis('e4 e5 Nf3'), ucis('d4 d5')];
+  // the tables as version 2 made them
+  for (const [e, reps] of [['e4', 3], ['e4 e5 Nf3', 1]]) run('UPDATE repertoire SET reps = ?, interval = 9, ease = 2.2, lapses = 1, due = 12345 WHERE id = ?', reps, entryOf((await rep('white')).entries, e).id);
+  run('CREATE TABLE old_links AS SELECT group_id, move_id, comment FROM repertoire_group_moves');
+  run('DROP TABLE repertoire_group_moves');
+  run('CREATE TABLE repertoire_group_moves (group_id INTEGER NOT NULL REFERENCES repertoire_groups(id) ON DELETE CASCADE, move_id INTEGER NOT NULL REFERENCES repertoire(id) ON DELETE CASCADE, comment TEXT, PRIMARY KEY (group_id, move_id)) WITHOUT ROWID');
+  run("INSERT INTO repertoire_group_moves SELECT group_id, move_id, comment FROM old_links");
+  run("UPDATE repertoire_group_moves SET comment = 'Mine' WHERE group_id = ?", a.id);
+  run('DROP TABLE old_links');
+  run('DROP TABLE repertoire_lines');
+  run('CREATE TABLE repertoire_lines (color TEXT NOT NULL, line TEXT NOT NULL, shown INTEGER NOT NULL DEFAULT 0, drilled INTEGER NOT NULL DEFAULT 0, learned_at INTEGER, PRIMARY KEY (color, line)) WITHOUT ROWID');
+  for (const [line, at] of [[L, 777], [D, null], ['a2a4 a7a5', 5]]) run("INSERT INTO repertoire_lines VALUES ('white', ?, 1, 2, ?)", line, at);
+
+  migrateGroupProgress();
+  let r = await rep('white');
+  const learned = { shown: 1, drilled: 2, learned: true };
+  assert.deepEqual([r.progress[a.id], r.progress[b.id], r.progress[c.id]], [{ [L]: learned }, { [L]: learned }, undefined], 'the groups with the whole line, not C');
+  assert.deepEqual([r.progress[0][L], r.progress[0][D]], [learned, { shown: 1, drilled: 2, learned: false }]);
+  const old = { due: 12345, interval: 9, ease: 2.2, reps: 3, lapses: 1 };
+  assert.deepEqual(entryOf(r.entries, 'e4').schedules, { [a.id]: old, [b.id]: old, [c.id]: old });
+  assert.equal(entryOf(r.entries, 'e4').notes[a.id], 'Mine', 'the notes stay');
+  assert.equal(all('SELECT learned_at FROM repertoire_lines WHERE group_id = ?', a.id)[0].learned_at, 777);
+  // from then on each its own; run again, it changes nothing
+  await handle('POST', '/api/repertoire/review', { id: entryOf(r.entries, 'e4').id, grade: 0, group: a.id });
+  const before = JSON.stringify(await rep('white'));
+  migrateGroupProgress();
+  assert.equal(JSON.stringify(await rep('white')), before);
+  r = await rep('white');
+  assert.deepEqual([entryOf(r.entries, 'e4').schedules[a.id].reps, entryOf(r.entries, 'e4').schedules[b.id].reps], [0, 3]);
+  await clear('white');
 });
