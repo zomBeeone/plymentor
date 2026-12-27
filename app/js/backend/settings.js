@@ -141,6 +141,7 @@ export function normalizeAccount(provider, raw) {
     ratingHistory,
     historySupported: provider === 'lichess',
     historyNote: text(raw.historyNote, 240).trim(),
+    addedUsername: raw.addedUsername === true, // connecting put the name into profile.usernames (disconnecting takes it out)
     autoImport: {
       enabled: rawAuto.enabled === true,
       lastSyncAt,

@@ -268,7 +268,7 @@ async function streamInto(importer, body) {
 }
 
 /** Downloads a Lichess user's recent games (with clocks) and imports them as a collection. */
-export async function importFromLichess({ username, max = 50, perfType, since, fetchImpl = fetch }) {
+export async function importFromLichess({ username, max = 50, perfType, since, auto = false, fetchImpl = fetch }) {
   username = String(username || '').trim();
   if (!/^[\w-]{2,30}$/.test(username)) throw userError(400, 'Enter a valid Lichess username');
   if (Date.now() < lichessBusyUntil) throw userError(429, 'Lichess asked us to slow down — please wait a minute and try again.');
@@ -289,7 +289,7 @@ export async function importFromLichess({ username, max = 50, perfType, since, f
   if (res.status === 401) throw userError(401, 'Lichess rejected your token — check it in Settings.');
   if (res.status === 404) throw userError(404, `Lichess user "${username}" not found`);
   if (!res.ok) throw userError(502, `Lichess answered ${res.status}`);
-  const importer = new PgnImporter({ name: `Lichess: ${username}`, source: 'lichess' });
+  const importer = new PgnImporter({ name: `Lichess: ${username}`, source: 'lichess', reuse: auto });
   try {
     await streamInto(importer, res.body);
     return importer.finish();
@@ -298,8 +298,11 @@ export async function importFromLichess({ username, max = 50, perfType, since, f
   }
 }
 
-/** Downloads the last `months` monthly archives of a Chess.com user. */
-export async function importFromChessCom({ username, months = 2, fetchImpl = fetch } = {}) {
+/**
+ * Downloads the last `months` monthly archives of a Chess.com user — or, with `since` (ms), every month from then on.
+ * auto: an automatic import (into the account's collection; no games is no error).
+ */
+export async function importFromChessCom({ username, months = 2, since, auto = false, fetchImpl = fetch } = {}) {
   username = normalizeUsername('chesscom', username);
   if (Date.now() < chesscomBusyUntil) throw userError(429, 'Chess.com asked us to slow down — please wait a minute and try again.');
   let res;
@@ -316,9 +319,16 @@ export async function importFromChessCom({ username, months = 2, fetchImpl = fet
   if (!res.ok) throw userError(502, `Chess.com answered ${res.status}`);
   const { archives = [] } = await readJsonBounded(res, 'Chess.com');
   const allArchives = (Array.isArray(archives) ? archives : []).filter(u => typeof u === 'string' && u.startsWith('https://api.chess.com/pub/player/'));
-  const wanted = allArchives.slice(-Math.max(1, Math.min(Number(months) || 2, 24)));
+  const sinceMs = Number(since);
+  const bySince = Number.isFinite(sinceMs) && sinceMs > 0;
+  // (a day earlier: whatever time zone Chess.com's months go by)
+  const firstMonth = bySince ? new Date(Math.max(0, sinceMs - 24 * 3600_000)).toISOString().slice(0, 7).replace('-', '/') : '';
+  const wanted = bySince
+    ? allArchives.filter(u => (u.match(/\/(\d{4}\/\d{2})$/)?.[1] || '') >= firstMonth).slice(-24)
+    : allArchives.slice(-Math.max(1, Math.min(Number(months) || 2, 24)));
+  if (!wanted.length && (auto || bySince)) return { collectionId: null, imported: 0, duplicates: 0, errors: 0, skipped: 0, ids: [], archivesFetched: 0, archivesTotal: allArchives.length };
   if (!wanted.length) throw userError(404, `No games found for "${username}" on Chess.com`);
-  const importer = new PgnImporter({ name: `Chess.com: ${username}`, source: 'chesscom' });
+  const importer = new PgnImporter({ name: `Chess.com: ${username}`, source: 'chesscom', reuse: auto });
   let archivesFetched = 0;
   try {
     for (const url of wanted) {
@@ -327,7 +337,10 @@ export async function importFromChessCom({ username, months = 2, fetchImpl = fet
         chesscomBusyUntil = Date.now() + 65_000;
         throw userError(429, 'Chess.com asked us to slow down — please wait a minute and try again.');
       }
-      if (!r?.ok) continue;
+      if (!r?.ok) {
+        if (auto) throw userError(502, 'Chess.com did not send every month — trying again later.'); // (else the sync would skip it for good)
+        continue;
+      }
       archivesFetched++;
       importer.feed(new Uint8Array(await r.arrayBuffer()));
       importer.feed('\n\n');

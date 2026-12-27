@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import { openBackend, closeBackend } from './setup.mjs';
 import { getSettings, updateSettings, publicSettings } from '../../app/js/backend/settings.js';
 import { fetchLichessAccount, fetchChessComAccount, importFromLichess, importFromChessCom, _resetRateLimitsForTest } from '../../app/js/backend/online.js';
-import { AUTO_IMPORT_INTERVAL_MS, isAutoImportDue, buildAutoImportRequest, runAutoImportCycle } from '../../app/js/autoImport.js';
+import { AUTO_IMPORT_INTERVAL_MS, isAutoImportDue, buildAutoImportRequests, runAutoImportCycle } from '../../app/js/autoImport.js';
 import { handle } from '../../app/js/backend/router.js';
+import { collections } from '../../app/js/backend/games.js';
 import { toolDef, validate } from '../../shared/tools.js';
 import { executeTool } from '../../app/js/backend/coach/tools.js';
 import { buildCliInstructions } from '../../shared/prompts.js';
@@ -403,8 +404,8 @@ test('autoImport: force-on-open imports enabled accounts even when the periodic 
     },
   });
 
-  assert.deepEqual(calls.map(([url]) => url), ['/api/games/import-online', '/api/accounts/auto-import/sync']);
-  assert.deepEqual(calls[0][1], { site: 'lichess', username: 'Alice_99', max: 1000, since: now - 1000 });
+  assert.deepEqual(calls.map(([url]) => url), ['/api/games/import-online', '/api/games/import-online', '/api/accounts/auto-import/sync']);
+  assert.equal(calls[2][1].username, 'Alice_99', 'the sync says whose games came');
 });
 
 test('autoImport helper: 6-hour interval/due selection, per-provider request bounds, offline & failure handling', async () => {
@@ -417,18 +418,20 @@ test('autoImport helper: 6-hour interval/due selection, per-provider request bou
   assert.equal(isAutoImportDue({ username: 'Alice_99', autoImport: { enabled: true, lastSyncAt: now - (AUTO_IMPORT_INTERVAL_MS - 1) } }, now), false);
   assert.equal(isAutoImportDue({ username: 'Alice_99', autoImport: { enabled: true, lastSyncAt: now - AUTO_IMPORT_INTERVAL_MS } }, now), true);
 
+  const last = 1_700_000_500_000;
+  const day = 24 * 3600_000;
+  const requests = (provider, username, lastSyncAt) => buildAutoImportRequests(provider, { username, autoImport: { enabled: true, lastSyncAt } });
+  assert.deepEqual(requests('lichess', 'Alice_99', null), [{ site: 'lichess', username: 'Alice_99', auto: true, max: 50 }]);
   assert.deepEqual(
-    buildAutoImportRequest('lichess', { username: 'Alice_99', autoImport: { enabled: true, lastSyncAt: null } }),
-    { site: 'lichess', username: 'Alice_99', max: 50 },
+    requests('lichess', 'Alice_99', last),
+    [
+      { site: 'lichess', username: 'Alice_99', auto: true, max: 1000, since: last - day },
+      { site: 'lichess', username: 'Alice_99', auto: true, max: 1000, since: last - 180 * day, perfType: 'correspondence' },
+    ],
+    'games that were going on at the last sync are asked for again',
   );
-  assert.deepEqual(
-    buildAutoImportRequest('lichess', { username: 'Alice_99', autoImport: { enabled: true, lastSyncAt: 1700000500000 } }),
-    { site: 'lichess', username: 'Alice_99', max: 1000, since: 1700000500000 },
-  );
-  assert.deepEqual(
-    buildAutoImportRequest('chesscom', { username: 'bob_chess', autoImport: { enabled: true, lastSyncAt: null } }),
-    { site: 'chesscom', username: 'bob_chess', months: 1 },
-  );
+  assert.deepEqual(requests('chesscom', 'bob_chess', null), [{ site: 'chesscom', username: 'bob_chess', auto: true, months: 1 }]);
+  assert.deepEqual(requests('chesscom', 'bob_chess', last), [{ site: 'chesscom', username: 'bob_chess', auto: true, since: last }]);
 
   // Offline skips all network calls
   let offlineCalls = 0;
@@ -510,4 +513,88 @@ test('accountDrafts: persists per-provider drafts on blur without touching profi
   assert.equal(afterDisconnect.accountDrafts.chesscom, '');
   assert.equal(afterDisconnect.accountDrafts.lichess, 'DrNykterstein');
   assert.equal(afterDisconnect.accounts.lichess.username, 'ExistingLichess');
+});
+
+const pgnOf = (white, date, moves) => `[Event "Live"]\n[Site "x"]\n[Date "${date}"]\n[White "${white}"]\n[Black "opp"]\n[Result "1-0"]\n\n${moves} 1-0\n\n`;
+
+test('importFromChessCom since: every month from the last sync on, so a new month never hides the end of the last one', async () => {
+  _resetRateLimitsForTest();
+  const months = ['2025/12', '2026/01', '2026/02'];
+  let asked = [];
+  let broken = null;
+  const fetchImpl = async url => {
+    if (url.endsWith('/games/archives')) return mockResponse({ archives: months.map(m => `https://api.chess.com/pub/player/since_user/games/${m}`) });
+    const month = url.match(/(\d{4}\/\d{2})\/pgn$/)[1];
+    asked.push(month);
+    if (month === broken) return mockResponse('', { status: 500 });
+    return mockResponse(pgnOf('since_user', month.replace('/', '.') + '.20', month === '2026/01' ? '1. d4 d5 2. c4' : month === '2026/02' ? '1. c4 e5 2. g3' : '1. b3 e5'));
+  };
+  const run = since => ((asked = []), importFromChessCom({ username: 'since_user', since, auto: true, fetchImpl }));
+
+  assert.equal((await run(Date.UTC(2026, 0, 28))).imported, 2, 'last open on 28 January, now February: both months');
+  assert.deepEqual(asked, ['2026/01', '2026/02']);
+  await run(Date.UTC(2026, 1, 1, 5));
+  assert.deepEqual(asked, ['2026/01', '2026/02'], 'the first hours of a month: the one before too');
+  await run(Date.UTC(2026, 1, 15));
+  assert.deepEqual(asked, ['2026/02']);
+  const none = await run(Date.UTC(2026, 3, 10));
+  assert.deepEqual([asked, none.imported], [[], 0], 'nothing played since: no error');
+
+  broken = '2026/01';
+  await assert.rejects(() => run(Date.UTC(2026, 0, 28)), e => e.status === 502, 'a month that did not come fails the sync, so it is asked for again');
+  _resetRateLimitsForTest();
+});
+
+test('automatic imports go into one collection; an import by hand still makes its own', async () => {
+  _resetRateLimitsForTest();
+  const mine = () => collections().filter(c => c.name === 'Lichess: one_coll');
+  const load = (moves, auto) => importFromLichess({ username: 'one_coll', auto, fetchImpl: async () => mockResponse(pgnOf('one_coll', '2026.03.01', moves)) });
+  await load('1. e4 c5 2. Nf3', true);
+  await load('1. e4 c6 2. d4', true);
+  assert.deepEqual(mine().map(c => c.games), [2]);
+  await load('1. e4 c6 2. d4', true); // (nothing new)
+  assert.deepEqual(mine().map(c => c.games), [2], 'a sync without new games leaves the collection');
+  await load('1. e4 e6 2. d4', false);
+  assert.deepEqual(mine().map(c => c.games).sort(), [1, 2]);
+});
+
+test('disconnecting takes out only a username that connecting added; a sync of the account before does not count', async () => {
+  _resetRateLimitsForTest();
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async url => {
+    if (url.endsWith('/rating-history')) return mockResponse([]);
+    if (url.endsWith('/stats')) return mockResponse({});
+    return mockResponse({ username: url.split('/').at(-1) });
+  };
+  const start = usernames => updateSettings({ profile: { usernames }, accounts: { lichess: null, chesscom: null } });
+  const connect = (provider, username) => handle('POST', '/api/accounts/connect', { provider, username });
+  const disconnect = provider => handle('POST', '/api/accounts/disconnect', { provider });
+  const names = () => getSettings().profile.usernames;
+  try {
+    start(['typed_me']);
+    await connect('lichess', 'Typed_Me');
+    await connect('lichess', 'Typed_Me'); // (Refresh)
+    await disconnect('lichess');
+    assert.deepEqual(names(), ['typed_me'], 'a name the student typed stays');
+
+    start([]);
+    await connect('lichess', 'first_one');
+    await connect('lichess', 'first_one');
+    await connect('lichess', 'second_one');
+    assert.deepEqual(names(), ['second_one'], 'another account takes the place of the one before');
+    await handle('POST', '/api/accounts/auto-import/sync', { provider: 'lichess', username: 'first_one', syncedAt: 1700000500000 });
+    assert.equal(getSettings().accounts.lichess.autoImport.lastSyncAt, null);
+    await disconnect('lichess');
+    assert.deepEqual(names(), []);
+
+    await connect('lichess', 'both_sites');
+    await connect('chesscom', 'both_sites');
+    await disconnect('lichess');
+    assert.deepEqual(names(), ['both_sites'], 'still the Chess.com account’s');
+    await disconnect('chesscom');
+    assert.deepEqual(names(), []);
+  } finally {
+    globalThis.fetch = origFetch;
+    start([]);
+  }
 });

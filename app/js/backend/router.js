@@ -87,18 +87,32 @@ route('POST', '/api/settings', ({ body }) => {
   return publicSettings();
 });
 
+const sameName = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+
+/** An account goes (disconnected, or another one in its place): the student's usernames without the name connecting it
+ *  added — not one they typed themselves; one the other site's account has too becomes that account's to take out. */
+function withoutAccount(cur, provider) {
+  const usernames = cur.profile?.usernames || [];
+  const gone = cur.accounts?.[provider];
+  if (!gone?.addedUsername) return { usernames, accounts: {} };
+  const otherSite = provider === 'lichess' ? 'chesscom' : 'lichess';
+  const other = cur.accounts?.[otherSite];
+  if (sameName(other?.username, gone.username)) return { usernames, accounts: { [otherSite]: { ...other, addedUsername: true } } };
+  return { usernames: usernames.filter(u => !sameName(u, gone.username)), accounts: {} };
+}
+
 route('POST', '/api/accounts/connect', async ({ body }) => {
   const { provider, username } = obj(body);
   if (provider !== 'lichess' && provider !== 'chesscom') throw new HttpError(400, 'Unknown account provider');
   const account = provider === 'lichess' ? await fetchLichessAccount(username) : await fetchChessComAccount(username);
   const cur = getSettings();
-  const existingNames = cur.profile?.usernames || [];
-  const hasName = existingNames.some(u => u.toLowerCase() === account.username.toLowerCase());
-  const usernames = hasName ? existingNames : [...existingNames, account.username];
   const prev = cur.accounts?.[provider];
-  const sameAccount = prev && prev.username?.toLowerCase() === account.username.toLowerCase();
-  const nextAccount = sameAccount && prev.autoImport ? { ...account, autoImport: prev.autoImport } : account;
-  updateSettings({ accounts: { [provider]: nextAccount }, accountDrafts: { [provider]: account.username }, profile: { usernames } });
+  const sameAccount = sameName(prev?.username, account.username);
+  const left = sameAccount ? { usernames: cur.profile?.usernames || [], accounts: {} } : withoutAccount(cur, provider);
+  const hasName = left.usernames.some(u => sameName(u, account.username));
+  const usernames = hasName ? left.usernames : [...left.usernames, account.username];
+  const nextAccount = { ...account, addedUsername: !hasName || (sameAccount && prev.addedUsername), ...(sameAccount ? { autoImport: prev.autoImport } : {}) };
+  updateSettings({ accounts: { ...left.accounts, [provider]: nextAccount }, accountDrafts: { [provider]: account.username }, profile: { usernames } });
   const settings = publicSettings();
   return { account: settings.accounts[provider], settings };
 });
@@ -126,11 +140,13 @@ route('POST', '/api/accounts/auto-import', ({ body }) => {
 });
 
 route('POST', '/api/accounts/auto-import/sync', ({ body }) => {
-  const { provider, syncedAt } = obj(body);
+  const { provider, username, syncedAt } = obj(body);
   if (provider !== 'lichess' && provider !== 'chesscom') throw new HttpError(400, 'Unknown account provider');
   const cur = getSettings();
   const existing = cur.accounts?.[provider];
   if (!existing) throw new HttpError(400, 'Account is not connected');
+  // (another account was connected during the import: its own games have not come yet)
+  if (username !== undefined && !sameName(String(username), existing.username)) return { account: existing, settings: publicSettings() };
   const ts = syncedAt === undefined ? Date.now() : Number(syncedAt);
   if (!Number.isFinite(ts) || ts <= 0) throw new HttpError(400, 'Invalid sync timestamp');
   updateSettings({
@@ -151,13 +167,8 @@ route('POST', '/api/accounts/auto-import/sync', ({ body }) => {
 route('POST', '/api/accounts/disconnect', ({ body }) => {
   const { provider } = obj(body);
   if (provider !== 'lichess' && provider !== 'chesscom') throw new HttpError(400, 'Unknown account provider');
-  const cur = getSettings();
-  const removed = cur.accounts?.[provider]?.username;
-  const other = cur.accounts?.[provider === 'lichess' ? 'chesscom' : 'lichess']?.username;
-  const usernames = (cur.profile?.usernames || []).filter(
-    u => !removed || u.toLowerCase() !== removed.toLowerCase() || (other && u.toLowerCase() === other.toLowerCase()),
-  );
-  updateSettings({ accounts: { [provider]: null }, accountDrafts: { [provider]: '' }, profile: { usernames } });
+  const { usernames, accounts } = withoutAccount(getSettings(), provider);
+  updateSettings({ accounts: { ...accounts, [provider]: null }, accountDrafts: { [provider]: '' }, profile: { usernames } });
   return { ok: true, settings: publicSettings() };
 });
 
@@ -221,8 +232,8 @@ route('POST', '/api/games/import', async ({ body, query }) => {
 });
 
 route('POST', '/api/games/import-online', async ({ body }) => {
-  const { site, username, max, months, perfType, since } = obj(body);
-  const stats = site === 'chesscom' ? await importFromChessCom({ username, months }) : await importFromLichess({ username, max, perfType, since });
+  const { site, username, max, months, perfType, since, auto } = obj(body);
+  const stats = site === 'chesscom' ? await importFromChessCom({ username, months, since, auto: auto === true }) : await importFromLichess({ username, max, perfType, since, auto: auto === true });
   return { ...stats, ids: stats.ids.slice(0, 2000) };
 });
 

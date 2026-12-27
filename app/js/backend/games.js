@@ -16,9 +16,13 @@ export const gameHash = ({ white, black, date, result, startFen, ucis }) => sha1
 const activeCollections = new Set();
 
 export class PgnImporter {
-  /** onGame({ id, hash, duplicate }) is called for every game read. */
-  constructor({ name, source, onGame }) {
-    this.collectionId = run('INSERT INTO collections (name, source, created_at) VALUES (?, ?, ?)', String(name).slice(0, 200), source, now()).id;
+  /**
+   * onGame({ id, hash, duplicate }) is called for every game read. reuse: into the newest collection of that name and
+   * source, when there is one (never one another import is still filling).
+   */
+  constructor({ name, source, onGame, reuse = false }) {
+    const same = reuse ? all('SELECT id FROM collections WHERE name = ? AND source = ? ORDER BY id DESC', String(name).slice(0, 200), source).find(c => !activeCollections.has(c.id)) : null;
+    this.collectionId = same?.id ?? run('INSERT INTO collections (name, source, created_at) VALUES (?, ?, ?)', String(name).slice(0, 200), source, now()).id;
     activeCollections.add(this.collectionId);
     this.onGame = onGame || null;
     this.stats = { collectionId: this.collectionId, imported: 0, duplicates: 0, errors: 0, skipped: 0, ids: [] };
