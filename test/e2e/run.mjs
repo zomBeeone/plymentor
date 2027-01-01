@@ -96,6 +96,21 @@ async function terminalAgain(page) {
 
 const appReady = page => page.waitFor(`document.querySelector('.topbar .nav') ? true : false`, { timeout: 60000, what: 'the app' });
 const go = (page, hash) => page.eval(`(location.hash = ${JSON.stringify(hash)}, true)`);
+
+/** The rank numbers stand on the board's left, 2px in, each in the colour made for its square (a1 is dark). */
+async function checkRankLabels(page, board, what) {
+  const { left, black, labels } = await page.eval(`(() => {
+    const wrap = document.querySelector('${board}'), ranks = wrap.querySelector('coords.ranks');
+    return {
+      left: Math.round(ranks.getBoundingClientRect().left - wrap.getBoundingClientRect().left),
+      black: wrap.classList.contains('orientation-black'),
+      labels: [...ranks.children].map(c => [Number(c.textContent), c.className]),
+    };
+  })()`);
+  // (on the left: the a-file with White at the bottom, its odd ranks dark; the h-file with Black, its even ranks dark)
+  const wrong = labels.filter(([rank, cls]) => cls !== ((rank % 2 === 1) !== black ? 'coord-dark' : 'coord-light')).map(([rank]) => rank);
+  assert(labels.length === 8 && !wrong.length && left === 2, `${what}: ranks ${wrong} in the other squares’ colour, ${left}px from the left`);
+}
 const text = (page, sel) => page.eval(`[...document.querySelectorAll(${JSON.stringify(sel)})].map(e => e.innerText).join('\\n')`);
 const pills = page => text(page, '.status-pills .pill');
 const term = page => page.eval(`document.querySelector('.xterm-rows')?.innerText || ''`);
@@ -431,6 +446,16 @@ async function main() {
     await page.clickSquare('.board-area .cg-wrap', 'e2');
     await page.clickSquare('.board-area .cg-wrap', 'e4');
     await page.waitFor(`document.querySelector('.judgement .tag')?.innerText`, { timeout: 30000, what: 'a move judgement' });
+  });
+
+  await step('the board’s rank numbers are coloured for their squares, either way up', async () => {
+    const board = '.board-area .cg-wrap';
+    await checkRankLabels(page, board, 'White at the bottom');
+    await page.press('f');
+    await page.waitFor(`document.querySelector('${board}.orientation-black')`, { what: 'the board flipped' });
+    await checkRankLabels(page, board, 'Black at the bottom');
+    await page.press('f');
+    await page.waitFor(`document.querySelector('${board}.orientation-white')`, { what: 'the board flipped back' });
   });
 
   await step('an app button types a request; the coach reads the board', async () => {
@@ -1338,6 +1363,7 @@ async function main() {
     const onBoard = sq => `[...document.querySelectorAll('.book-side .board-area cg-board piece')].some(p => p.cgKey === '${sq}')`;
     await page.click('.book-controls button', 'Fix diagram');
     await page.waitFor(`document.querySelectorAll('.board-editor cg-board piece').length >= 30`, { what: 'the board editor with the diagram’s pieces' });
+    await checkRankLabels(page, '.board-editor .cg-wrap', 'the board editor');
     await page.click('.board-editor button', 'Remove');
     await page.clickSquare('.board-editor .cg-wrap', 'h2');
     await page.waitFor(`![...document.querySelectorAll('.board-editor cg-board piece')].some(p => p.cgKey === 'h2')`, { what: 'the h2 pawn taken away' });

@@ -44,6 +44,7 @@ function cgConfig(p) {
     lastMove: p.lastMove && p.lastMove.length === 2 ? p.lastMove : undefined,
     check: pos && pos.isCheck() ? turn : false,
     coordinates: p.coordinates !== false && state.settings?.board?.coords !== false,
+    ranksPosition: 'left', // where board.css puts them: Chessground colours each for the square on that side
     viewOnly: !!p.viewOnly,
     movable: { free: false, color: canMove ? turn : undefined, dests: canMove ? destsOf(pos) : new Map(), showDests: true },
     drawable: { enabled: !p.viewOnly, visible: true, autoShapes: (p.shapes || []).filter(Boolean), brushes: { maia: MAIA_BRUSH } },

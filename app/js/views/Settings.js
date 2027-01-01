@@ -676,7 +676,6 @@ export function Settings() {
         <div class="row wrap" style="gap:18px">
           <label class="check"><input type="checkbox" checked=${b.sound !== false} onChange=${ev => save({ board: { sound: ev.currentTarget.checked } }, true)} /> Move sounds</label>
           <label class="check"><input type="checkbox" checked=${b.coords !== false} onChange=${ev => save({ board: { coords: ev.currentTarget.checked } }, true)} /> Coordinates</label>
-          <label class="check"><input type="checkbox" checked=${b.uniformCoords === true} onChange=${ev => save({ board: { uniformCoords: ev.currentTarget.checked } }, true)} /> Uniform coordinate color</label>
           <label class="check"><input type="checkbox" checked=${b.evalBar !== false} onChange=${ev => save({ board: { evalBar: ev.currentTarget.checked } }, true)} /> Evaluation bar</label>
         </div>
       </div>

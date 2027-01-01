@@ -53,6 +53,7 @@ export function BoardEditor({ placement, side: side0 = 'w', orientation = 'white
       fen: placement || '8/8/8/8/8/8/8/8',
       orientation,
       coordinates: state.settings?.board?.coords !== false,
+      ranksPosition: 'left',
       movable: { free: true, color: 'both', showDests: false },
       draggable: { enabled: true, deleteOnDropOff: true, showGhost: true },
       premovable: { enabled: false },

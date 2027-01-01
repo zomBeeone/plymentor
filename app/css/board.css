@@ -48,10 +48,9 @@ cg-board square.hl-blue { background-color: rgb(40 110 230 / 0.4); }
 .cg-wrap coords { font-size: clamp(8px, 1.3vmin, 11px); font-weight: 700; opacity: 1; text-shadow: none; }
 .cg-wrap coords .coord-light { color: var(--ccb, #946f51); }
 .cg-wrap coords .coord-dark { color: var(--ccw, #f0d9b5); }
-/* one color on every square: white, outlined so that it reads on the light ones too */
-.uniform-coords .cg-wrap coords coord { color: #fff; text-shadow: -1px -1px 0 #222, 1px -1px 0 #222, -1px 1px 0 #222, 1px 1px 0 #222, 0 0 2px #222; }
 .cg-wrap coords.ranks { left: 2px; top: 0; height: 100%; width: auto; flex-flow: column-reverse; }
 .cg-wrap coords.ranks.black { flex-flow: column; }
+.cg-wrap coords.ranks.left { left: 2px; align-items: normal; } /* (not chessground.base.css's place outside the board) */
 .cg-wrap coords.ranks coord { transform: none; padding-top: 2px; flex: 1 1 0; }
 .cg-wrap coords.files { left: 0; bottom: 0; height: auto; width: 100%; flex-flow: row; text-transform: lowercase; }
 .cg-wrap coords.files.black { flex-flow: row-reverse; }
