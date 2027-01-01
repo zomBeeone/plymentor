@@ -47,7 +47,7 @@ function defaults() {
       // Maia, the human-like engine (its network, while it predicts a position: a twentieth of a second or so)
       maiaThreads: Math.max(1, Math.min(4, Math.floor(cores / 4))),
     },
-    board: { theme: 'brown', pieces: 'cburnett', sound: true, coords: true, bestArrow: true, evalBar: true },
+    board: { theme: 'brown', pieces: 'cburnett', sound: true, coords: true, uniformCoords: false, bestArrow: true, evalBar: true },
     accounts: { lichess: null, chesscom: null },
     accountDrafts: { lichess: '', chesscom: '' },
     lichessToken: '',
@@ -197,6 +197,7 @@ function normalize(s) {
       pieces: text(s.board?.pieces, 40) || d.board.pieces,
       sound: s.board?.sound !== false,
       coords: s.board?.coords !== false,
+      uniformCoords: s.board?.uniformCoords === true,
       bestArrow: s.board?.bestArrow !== false,
       evalBar: s.board?.evalBar !== false,
     },

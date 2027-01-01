@@ -32,6 +32,7 @@ let styleEl;
 export function applyBoardTheme(board = {}) {
   document.body.dataset.board = board.theme || 'brown';
   document.body.classList.toggle('no-coords', board.coords === false);
+  document.body.classList.toggle('uniform-coords', board.uniformCoords === true);
   const set = pieceSet(board.pieces);
   if (!styleEl) {
     styleEl = document.createElement('style');
