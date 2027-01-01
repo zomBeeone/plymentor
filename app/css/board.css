@@ -50,6 +50,7 @@ cg-board square.hl-blue { background-color: rgb(40 110 230 / 0.4); }
 .cg-wrap coords .coord-dark { color: var(--ccw, #f0d9b5); }
 .cg-wrap coords.ranks { left: 2px; top: 0; height: 100%; width: auto; flex-flow: column-reverse; }
 .cg-wrap coords.ranks.black { flex-flow: column; }
+.cg-wrap coords.ranks.left { left: 2px; align-items: normal; } /* (not chessground.base.css's place outside the board) */
 .cg-wrap coords.ranks coord { transform: none; padding-top: 2px; flex: 1 1 0; }
 .cg-wrap coords.files { left: 0; bottom: 0; height: auto; width: 100%; flex-flow: row; text-transform: lowercase; }
 .cg-wrap coords.files.black { flex-flow: row-reverse; }
